@@ -1,337 +1,731 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useNetra } from '../context/NetraContext';
-import { TradeLog } from '../types';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Footer from '../components/Layout/Footer';
+import ProductPageHero from '../components/Layout/ProductPageHero';
+import PortfolioMaya from '../features/portfolio/PortfolioMaya';
+import PortfolioStrategies from '../features/portfolio/PortfolioStrategies';
+import CompletedTrades from '../features/portfolio/CompletedTrades';
+import { ActionSpinner } from '../components/UI/LoadingSpinners';
 import { PageGraphics } from '../components/UI/PageGraphics';
+import { useNetraUtils } from '../hooks/useNetraUtils';
+import { useNetra } from '../context/NetraContext';
+import { API_BASE } from '../utils/constants';
+import './PortfolioPage.css';
 
-const MONO = 'JetBrains Mono, Consolas, monospace';
-const ORANGE = '#f59e0b';
+const PORTFOLIO_ACCENT = '#aa9764';
 
-type RangeKey = 'today' | 'week' | 'month' | '3month' | 'all';
+type Holding = {
+  id: string;
+  symbol: string;
+  name: string;
+  asset_class: string;
+  sector: string;
+  side: 'LONG' | 'SHORT';
+  quantity: number;
+  average_price: number;
+  current_price: number;
+  previous_close: number;
+  exchange: string;
+  quote_currency: string;
+  quote_as_of: string;
+  stop_price: number;
+  target_weight: number;
+};
 
-const RANGES: Array<{ key: RangeKey; label: string }> = [
-  { key: 'today', label: 'Today' },
-  { key: 'week', label: '1 Week' },
-  { key: 'month', label: '1 Month' },
-  { key: '3month', label: '3 Months' },
-  { key: 'all', label: 'All' },
-];
+type Portfolio = {
+  id: string;
+  name: string;
+  base_currency: string;
+  benchmark: string;
+  capital?: number;
+  cash: number;
+  as_of_date?: string;
+  holdings: Holding[];
+  updated_at: string;
+  access_role?: 'OWNER' | 'EDITOR' | 'VIEWER';
+  execution_mode?: 'ACTUAL' | 'PAPER' | 'BACKTEST';
+};
 
-function logOperator(log: TradeLog) {
-  return log.created_by || log.username || (log.phase1?.username as string | undefined) || 'Unknown';
+type MarketSearchResult = {
+  symbol: string;
+  name: string;
+  exchange: string;
+  sector: string;
+  quote_currency: string;
+  instrument_type?: string;
+};
+
+const emptyHolding = (): Holding => ({
+  id: `H-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`,
+  symbol: '',
+  name: '',
+  asset_class: 'Equity',
+  sector: '',
+  side: 'LONG',
+  quantity: 0,
+  average_price: 0,
+  current_price: 0,
+  previous_close: 0,
+  exchange: '',
+  quote_currency: 'INR',
+  quote_as_of: '',
+  stop_price: 0,
+  target_weight: 0,
+});
+
+function currency(value: number, code = 'INR') {
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: code || 'INR', maximumFractionDigits: 0 }).format(Number(value || 0));
 }
 
-function logModel(log: TradeLog) {
-  return (log.model_id || log.phase1?.model_id || 'pinaka').toString().toLowerCase();
-}
+const today = () => new Date().toISOString().slice(0, 10);
 
-function logAsset(log: TradeLog) {
-  return log.phase2?.asset_ticker || log.phase1?.asset_ticker || log.asset || log.assetName || '—';
-}
-
-function logWeapon(log: TradeLog) {
-  return log.phase3?.manual_weapon || log.phase1?.weapon || log.weapon || '—';
-}
-
-function logOutcome(log: TradeLog) {
-  return (log.phase4?.outcome || '').toString();
-}
-
-function logPnl(log: TradeLog) {
-  const canonical = log.phase_9?.trade_1 as Record<string, any> | undefined;
-  const raw = log.phase4?.pl ?? log.phase3?.pnl ?? log.phase9?.[0]?.pl ?? canonical?.stats?.pnl ?? 0;
-  const parsed = parseFloat(String(raw));
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function logR(log: TradeLog) {
-  const raw = log.phase4?.r_multiple ?? log.phase3?.r_multiple ?? (log as unknown as { r_multiple?: string | number }).r_multiple ?? 0;
-  const parsed = parseFloat(String(raw));
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function isClosed(log: TradeLog) {
-  const canonical = log.phase_9?.trade_1 as Record<string, any> | undefined;
-  return Boolean(log.closed || logOutcome(log) || log.phase3?.exit_price || log.phase4?.exit_price || log.phase9?.[0]?.exit_price || canonical?.trade?.exit?.price);
-}
-
-function inRange(timestamp: string | undefined, range: RangeKey) {
-  if (range === 'all') return true;
-  if (!timestamp) return false;
-
-  const date = timestamp.slice(0, 10);
-  const todayIso = new Date().toISOString().slice(0, 10);
-  if (range === 'today') return date === todayIso;
-
-  const days = range === 'week' ? 7 : range === 'month' ? 30 : 90;
-  const end = new Date();
-  end.setHours(23, 59, 59, 999);
-  const start = new Date(end);
-  start.setDate(end.getDate() - days);
-  const current = new Date(timestamp);
-  return current >= start && current <= end;
-}
-
-function formatDate(timestamp: string | undefined) {
-  if (!timestamp) return '—';
-  return timestamp.slice(0, 10);
-}
-
-function money(value: number) {
-  const sign = value > 0 ? '+' : value < 0 ? '-' : '';
-  return `${sign}₹${Math.abs(value).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
-}
-
-function summarize(logs: TradeLog[]) {
-  const closed = logs.filter(isClosed);
-  const wins = closed.filter(t => logOutcome(t).toLowerCase().includes('win')).length;
-  const losses = closed.filter(t => logOutcome(t).toLowerCase().includes('loss')).length;
-  const pnl = closed.reduce((sum, t) => sum + logPnl(t), 0);
-  const r = closed.reduce((sum, t) => sum + logR(t), 0);
-  const settled = wins + losses;
-  return {
-    total: logs.length,
-    closed: closed.length,
-    open: logs.length - closed.length,
-    wins,
-    losses,
-    winRate: settled ? Math.round((wins / settled) * 100) : 0,
-    pnl,
-    r,
-  };
-}
-
-function groupBy(logs: TradeLog[], keyFn: (log: TradeLog) => string) {
-  const groups = new Map<string, TradeLog[]>();
-  logs.forEach(log => {
-    const key = keyFn(log) || 'Unknown';
-    groups.set(key, [...(groups.get(key) || []), log]);
-  });
-  return Array.from(groups.entries())
-    .map(([key, items]) => ({ key, items, stats: summarize(items) }))
-    .sort((a, b) => b.stats.total - a.stats.total);
-}
-
-function StatBlock({ title, items }: { title: string; items: Array<{ label: string; value: string | number; tone?: string }> }) {
-  return (
-    <div style={{ padding: '28px 30px', minHeight: '168px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-      <span style={{ fontSize: '9px', fontWeight: 900, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.22em' }}>{title}</span>
-      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))`, gap: '24px' }}>
-        {items.map(item => (
-          <div key={item.label}>
-            <div style={{ fontFamily: MONO, fontSize: '36px', fontWeight: 950, color: item.tone || '#0f172a', letterSpacing: '-0.045em', lineHeight: 1 }}>{item.value}</div>
-            <div style={{ marginTop: '10px', fontSize: '10px', fontWeight: 800, color: '#64748b', letterSpacing: '0.08em', textTransform: 'uppercase' }}>{item.label}</div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+async function readError(response: Response) {
+  try {
+    const body = await response.json();
+    return body.detail || body.message || 'Request failed';
+  } catch {
+    return 'Request failed';
+  }
 }
 
 export default function PortfolioPage() {
-  const { tradeLogs, fetchLogs, session, resumeSession } = useNetra();
-  const username = session?.userName || '';
-  const [range, setRange] = useState<RangeKey>('all');
-  const [selectedUser, setSelectedUser] = useState('');
-  const [selectedModel, setSelectedModel] = useState('all');
-
+  const { getAuthHeaders, showToast } = useNetraUtils();
+  const { setConfirmModal, session } = useNetra();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const terminalMatch = location.pathname.match(/^\/products\/rudra\/terminal\/([^/]+)$/);
+  const routePortfolioId = terminalMatch ? decodeURIComponent(terminalMatch[1]) : '';
+  const isTerminal = Boolean(terminalMatch);
+  const [portfolios, setPortfolios] = useState<Portfolio[]>([]);
+  const [strategies, setStrategies] = useState<Array<{ id: string }>>([]);
+  const [selectedId, setSelectedId] = useState('');
+  const [draft, setDraft] = useState<Portfolio | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [showCreatePortfolio, setShowCreatePortfolio] = useState(false);
+  const [portfolioForm, setPortfolioForm] = useState({
+    name: '',
+    base_currency: 'INR',
+    benchmark: '',
+    capital: 0,
+    cash: 0,
+    as_of_date: today(),
+  });
+  const [terminalHoldings, setTerminalHoldings] = useState<Holding[]>([]);
+  const [selectedHoldingId, setSelectedHoldingId] = useState('');
+  const [holdingDraft, setHoldingDraft] = useState<Holding | null>(null);
+  const [quoteLoadingId, setQuoteLoadingId] = useState('');
+  const [stockSearchQuery, setStockSearchQuery] = useState('');
+  const [stockSearchResults, setStockSearchResults] = useState<MarketSearchResult[]>([]);
+  const [stockSearchLoading, setStockSearchLoading] = useState(false);
+  const [stockSearchOpen, setStockSearchOpen] = useState(false);
+  const stockSearchRef = useRef<HTMLLabelElement>(null);
+  const savedPortfoliosRef = useRef<HTMLElement>(null);
+  const [leftPanePercent, setLeftPanePercent] = useState(50);
+  const [isSplitResizing, setIsSplitResizing] = useState(false);
+  const portfolioSplitRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    fetchLogs('all');
-  }, [fetchLogs]);
+    const dismiss = (event: PointerEvent) => {
+      if (!stockSearchRef.current?.contains(event.target as Node)) setStockSearchOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, []);
+  const portfolioStats = useMemo(() => {
+    let holdingsValue = 0;
+    let cash = 0;
+    let holdingCount = 0;
+    portfolios.forEach(portfolio => {
+      cash += Number(portfolio.cash || 0);
+      holdingCount += portfolio.holdings?.length || 0;
+      holdingsValue += (portfolio.holdings || []).reduce(
+        (sum, holding) => sum + Number(holding.quantity || 0) * Number(holding.current_price || 0),
+        0,
+      );
+    });
+    return { holdingsValue, cash, holdingCount, totalValue: holdingsValue + cash };
+  }, [portfolios]);
 
-  useEffect(() => {
-    if (username && !selectedUser) setSelectedUser(username);
-  }, [username, selectedUser]);
+  const terminalStats = useMemo(() => {
+    const invested = terminalHoldings.reduce(
+      (sum, holding) => sum + Number(holding.quantity || 0) * Number(holding.average_price || 0),
+      0,
+    );
+    const marketValue = terminalHoldings.reduce(
+      (sum, holding) => sum + Number(holding.quantity || 0) * Number(holding.current_price || holding.average_price || 0),
+      0,
+    );
+    const todayPnl = terminalHoldings.reduce((sum, holding) => {
+      const multiplier = holding.side === 'SHORT' ? -1 : 1;
+      const current = Number(holding.current_price || holding.average_price || 0);
+      const previous = Number(holding.previous_close || current);
+      return sum + Number(holding.quantity || 0) * (current - previous) * multiplier;
+    }, 0);
+    const totalPnl = terminalHoldings.reduce((sum, holding) => {
+      const multiplier = holding.side === 'SHORT' ? -1 : 1;
+      const current = Number(holding.current_price || holding.average_price || 0);
+      return sum + Number(holding.quantity || 0) * (current - Number(holding.average_price || 0)) * multiplier;
+    }, 0);
+    const capital = Number(portfolioForm.capital || 0);
+    const unallocated = capital - invested;
+    return {
+      invested,
+      marketValue,
+      unallocated,
+      todayPnl,
+      totalPnl,
+      totalAmount: unallocated + marketValue,
+      pnl: totalPnl,
+      allocation: capital > 0 ? (invested / capital) * 100 : 0,
+    };
+  }, [portfolioForm.capital, terminalHoldings]);
 
-  const users = useMemo(() => Array.from(new Set(tradeLogs.map(logOperator).filter(Boolean))).sort(), [tradeLogs]);
-  const models = useMemo(() => Array.from(new Set(tradeLogs.map(logModel).filter(Boolean))).sort(), [tradeLogs]);
-
-  const scopedLogs = useMemo(() => tradeLogs.filter(log => {
-    if (selectedUser !== 'all' && logOperator(log).toLowerCase() !== selectedUser.toLowerCase()) return false;
-    if (selectedModel !== 'all' && logModel(log) !== selectedModel) return false;
-    return inRange(log.timestamp, range);
-  }), [tradeLogs, selectedUser, selectedModel, range]);
-
-  const totals = summarize(scopedLogs);
-  const modelGroups = groupBy(scopedLogs, logModel);
-  const userGroups = groupBy(scopedLogs, logOperator);
-  const dayGroups = groupBy(scopedLogs, log => formatDate(log.timestamp)).slice(0, 8);
-  const recent = [...scopedLogs].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()).slice(0, 18);
-
-  return (
-    <div style={{ flex: 1, minHeight: 'calc(100vh - 56px)', background: '#eef0f5', color: '#0f172a', overflowY: 'auto', position: 'relative' }}>
-      <PageGraphics variant="portfolio" opacity={0.98} />
-      <div style={{ maxWidth: '1280px', margin: '0 auto', padding: '40px 48px 0', display: 'flex', flexDirection: 'column', gap: '24px', position: 'relative', zIndex: 1 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '24px', alignItems: 'flex-end', paddingBottom: '20px' }}>
-          <div>
-            <div style={{ fontSize: '9px', fontWeight: 900, color: '#64748b', letterSpacing: '0.28em', textTransform: 'uppercase', marginBottom: '12px' }}>Cross-Model Portfolio</div>
-            <h1 style={{ fontSize: '44px', fontWeight: 950, letterSpacing: '-0.04em', lineHeight: 1, textTransform: 'uppercase', margin: 0, color: ORANGE }}>
-              Portfolio
-            </h1>
-          </div>
-          <div style={{ maxWidth: '420px', fontSize: '13px', lineHeight: 1.8, color: '#475569', fontWeight: 600 }}>
-            Total trades across permitted users and models, filtered by date, user, or model.
-          </div>
-        </div>
-
-        <div style={{ background: '#f6f0e8', border: '1px solid rgba(15,23,42,0.08)' }}>
-          <div style={{ padding: '0 28px', borderBottom: '1px solid rgba(15,23,42,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '20px', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex' }}>
-              {RANGES.map(item => (
-                <button key={item.key} onClick={() => setRange(item.key)} style={{ height: '44px', padding: '0 18px', background: 'none', border: 'none', borderBottom: range === item.key ? `2px solid ${ORANGE}` : '2px solid transparent', fontSize: '9px', fontWeight: 850, textTransform: 'uppercase', letterSpacing: '0.15em', color: range === item.key ? ORANGE : 'rgba(15,23,42,0.42)', cursor: 'pointer', fontFamily: 'inherit', marginBottom: '-1px' }}>
-                  {item.label}
-                </button>
-              ))}
-            </div>
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-              <select value={selectedUser} onChange={e => setSelectedUser(e.target.value)} style={{ height: '30px', minWidth: '132px', border: `1px solid ${ORANGE}40`, background: 'rgba(255,255,255,0.42)', color: '#0f172a', fontSize: '9px', fontWeight: 800, padding: '0 10px', outline: 'none' }}>
-                <option value="all">All Users</option>
-                {users.map(u => <option key={u} value={u}>{u}{u === username ? ' (you)' : ''}</option>)}
-              </select>
-              <select value={selectedModel} onChange={e => setSelectedModel(e.target.value)} style={{ height: '30px', minWidth: '128px', border: `1px solid ${ORANGE}40`, background: 'rgba(255,255,255,0.42)', color: '#0f172a', fontSize: '9px', fontWeight: 800, padding: '0 10px', outline: 'none', textTransform: 'uppercase' }}>
-                <option value="all">All Models</option>
-                {models.map(m => <option key={m} value={m}>{m.toUpperCase()}</option>)}
-              </select>
-              <span style={{ fontFamily: MONO, fontSize: '9px', fontWeight: 800, color: 'rgba(15,23,42,0.35)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{scopedLogs.length} / {tradeLogs.length}</span>
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 0, borderTop: '1px solid rgba(15,23,42,0.08)' }}>
-            <div style={{ borderRight: '1px solid rgba(15,23,42,0.08)' }}>
-              <StatBlock
-                title="Trade Volume"
-                items={[
-                  { label: 'Total', value: totals.total },
-                  { label: 'Closed', value: totals.closed },
-                  { label: 'Open', value: totals.open },
-                ]}
-              />
-            </div>
-            <div style={{ borderRight: '1px solid rgba(15,23,42,0.08)' }}>
-              <StatBlock
-                title="Performance"
-                items={[
-                  { label: 'Net P&L', value: money(totals.pnl), tone: totals.pnl >= 0 ? '#047857' : '#b91c1c' },
-                  { label: 'Win Rate', value: `${totals.winRate}%` },
-                  { label: 'Total R', value: `${totals.r >= 0 ? '+' : ''}${totals.r.toFixed(2)}R`, tone: totals.r >= 0 ? '#047857' : '#b91c1c' },
-                ]}
-              />
-            </div>
-            <StatBlock
-              title="Allocation"
-              items={[
-                { label: 'Models', value: modelGroups.length },
-                { label: 'Users', value: userGroups.length },
-                { label: 'Days', value: dayGroups.length },
-              ]}
-            />
-          </div>
-
-          <BreakdownMatrix
-            modelGroups={modelGroups}
-            userGroups={userGroups}
-            dayGroups={dayGroups}
-          />
-        </div>
-
-        <div style={{ background: '#f8fafc', border: '1px solid rgba(15,23,42,0.08)', overflow: 'hidden' }}>
-          <div style={{ padding: '18px 28px', borderBottom: `1px solid ${ORANGE}24`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '8px', fontWeight: 950, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.3em' }}>Whole Trade Ledger</span>
-            <span style={{ fontFamily: MONO, fontSize: '9px', fontWeight: 800, color: 'rgba(15,23,42,0.35)', textTransform: 'uppercase' }}>Latest {recent.length} records</span>
-          </div>
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontFamily: MONO, fontSize: '10px' }}>
-              <thead>
-                <tr style={{ background: `${ORANGE}0d`, borderBottom: `1px solid ${ORANGE}24` }}>
-                  {['Date', 'Model', 'User', 'Asset', 'Weapon', 'P&L', 'R', 'Outcome', ''].map(h => (
-                    <th key={h} style={{ padding: '12px 18px', color: 'rgba(15,23,42,0.46)', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.12em' }}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {recent.length ? recent.map(log => {
-                  const pnl = logPnl(log);
-                  const r = logR(log);
-                  const outcome = logOutcome(log) || (isClosed(log) ? 'Closed' : 'Open');
-                  const isWin = outcome.toLowerCase().includes('win');
-                  const isLoss = outcome.toLowerCase().includes('loss');
-                  return (
-                    <tr key={log.id} style={{ borderBottom: '1px solid rgba(15,23,42,0.06)' }}>
-                      <td style={{ padding: '13px 18px', color: '#475569', fontWeight: 800 }}>{formatDate(log.timestamp)}</td>
-                      <td style={{ padding: '13px 18px', color: ORANGE, fontWeight: 900, textTransform: 'uppercase' }}>{logModel(log)}</td>
-                      <td style={{ padding: '13px 18px', color: '#475569', fontWeight: 800 }}>{logOperator(log)}</td>
-                      <td style={{ padding: '13px 18px', color: '#0f172a', fontWeight: 900 }}>{logAsset(log)}</td>
-                      <td style={{ padding: '13px 18px', color: '#475569', fontWeight: 800 }}>{logWeapon(log)}</td>
-                      <td style={{ padding: '13px 18px', color: pnl >= 0 ? '#10b981' : '#ef4444', fontWeight: 950 }}>{money(pnl)}</td>
-                      <td style={{ padding: '13px 18px', color: r >= 0 ? '#10b981' : '#ef4444', fontWeight: 950 }}>{r >= 0 ? '+' : ''}{r.toFixed(2)}R</td>
-                      <td style={{ padding: '13px 18px' }}>
-                        <span style={{ padding: '4px 8px', border: `1px solid ${isWin ? '#10b981' : isLoss ? '#ef4444' : ORANGE}`, color: isWin ? '#10b981' : isLoss ? '#ef4444' : ORANGE, fontWeight: 950, textTransform: 'uppercase', letterSpacing: '0.08em', fontSize: '8px' }}>{outcome}</span>
-                      </td>
-                      <td style={{ padding: '13px 18px', textAlign: 'right' }}>
-                        <button
-                          onClick={() => resumeSession(log)}
-                          style={{ height: '26px', padding: '0 10px', border: '1px solid rgba(15,23,42,0.18)', background: '#ffffff', color: '#0f172a', fontSize: '8px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.1em', cursor: 'pointer', fontFamily: 'inherit' }}
-                        >
-                          Open Terminal
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                }) : (
-                  <tr><td colSpan={9} style={{ padding: '44px', textAlign: 'center', color: 'rgba(15,23,42,0.35)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.16em' }}>No trades in selected scope</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-      <Footer accentColor={ORANGE} />
-    </div>
+  const savedHolding = useMemo(
+    () => terminalHoldings.find(holding => holding.id === selectedHoldingId) || null,
+    [selectedHoldingId, terminalHoldings],
   );
-}
+  const selectedHolding = holdingDraft;
 
-function BreakdownMatrix({
-  modelGroups,
-  userGroups,
-  dayGroups,
-}: {
-  modelGroups: ReturnType<typeof groupBy>;
-  userGroups: ReturnType<typeof groupBy>;
-  dayGroups: ReturnType<typeof groupBy>;
-}) {
-  const columns = [
-    { title: 'Model Wise', groups: modelGroups },
-    { title: 'User Wise', groups: userGroups },
-    { title: 'Date Wise', groups: dayGroups },
-  ];
+  const loadWorkspace = useCallback(async () => {
+    setLoading(true);
+    try {
+      const headers = getAuthHeaders();
+      const [portfolioResponse, strategyResponse] = await Promise.all([
+        fetch(`${API_BASE}/api/portfolios`, { headers }),
+        fetch(`${API_BASE}/api/portfolio-notebook-strategies`, { headers }).catch(() => null),
+      ]);
+      if (!portfolioResponse.ok) throw new Error(await readError(portfolioResponse));
+      const [portfolioRows, strategyRows] = await Promise.all([portfolioResponse.json(), strategyResponse?.ok ? strategyResponse.json() : Promise.resolve([])]);
+      setPortfolios(portfolioRows);
+      setStrategies(strategyRows);
+      const nextId = routePortfolioId || selectedId || portfolioRows[0]?.id || '';
+      setSelectedId(nextId);
+      const next = portfolioRows.find((item: Portfolio) => item.id === nextId) || null;
+      setDraft(next ? structuredClone(next) : null);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Portfolio workspace could not load', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [getAuthHeaders, routePortfolioId, selectedId, showToast]);
+
+  useEffect(() => { void loadWorkspace(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!isTerminal) return;
+    if (draft) {
+      setPortfolioForm({
+        name: draft.name,
+        base_currency: draft.base_currency || 'INR',
+        benchmark: draft.benchmark || '',
+        capital: Number(draft.capital || (Number(draft.cash || 0) + (draft.holdings || []).reduce((sum, holding) => sum + Number(holding.quantity || 0) * Number(holding.average_price || 0), 0))),
+        cash: Number(draft.cash || 0),
+        as_of_date: draft.as_of_date || today(),
+      });
+      setTerminalHoldings(structuredClone(draft.holdings || []));
+      setSelectedHoldingId('');
+      setHoldingDraft(null);
+      return;
+    }
+    if (routePortfolioId === 'new') {
+      setPortfolioForm({ name: '', base_currency: 'INR', benchmark: '', capital: 0, cash: 0, as_of_date: today() });
+      setTerminalHoldings([]);
+      setSelectedHoldingId('');
+      setHoldingDraft(null);
+    }
+  }, [draft, isTerminal, routePortfolioId]);
+
+  useEffect(() => {
+    if (!isTerminal || !draft?.id) return;
+    let cancelled = false;
+    const loadSnapshot = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/portfolios/${encodeURIComponent(draft.id)}/snapshot`, { headers: getAuthHeaders() });
+        if (!response.ok) return;
+        const snapshot = await response.json();
+        if (!cancelled && Array.isArray(snapshot.holdings)) setTerminalHoldings(current => current.map(holding => {
+          const quote = (snapshot.holdings as Holding[]).find(item => item.id === holding.id && item.symbol === holding.symbol);
+          return quote ? { ...holding, name: quote.name || holding.name, exchange: quote.exchange || holding.exchange, current_price: quote.current_price, previous_close: quote.previous_close, quote_as_of: quote.quote_as_of, quote_currency: quote.quote_currency || holding.quote_currency } : holding;
+        }));
+      } catch {
+        // Stored holding data remains usable while the quote provider is unavailable.
+      }
+    };
+    void loadSnapshot();
+    return () => { cancelled = true; };
+  }, [draft?.id, getAuthHeaders, isTerminal]);
+
+  useEffect(() => {
+    if (!selectedHoldingId || stockSearchQuery.trim().length < 2) {
+      setStockSearchResults([]);
+      setStockSearchLoading(false);
+      return;
+    }
+    if (selectedHolding?.symbol && stockSearchQuery.trim() === selectedHolding.name) {
+      setStockSearchResults([]);
+      setStockSearchLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setStockSearchLoading(true);
+      try {
+        const response = await fetch(`${API_BASE}/api/portfolio-market/search?q=${encodeURIComponent(stockSearchQuery.trim())}`, { headers: getAuthHeaders(), signal: controller.signal });
+        if (!response.ok) return;
+        const payload = await response.json();
+        setStockSearchResults(Array.isArray(payload.results) ? payload.results : []);
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'AbortError')) setStockSearchResults([]);
+      } finally {
+        if (!controller.signal.aborted) setStockSearchLoading(false);
+      }
+    }, 250);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [getAuthHeaders, selectedHolding?.name, selectedHolding?.symbol, selectedHoldingId, stockSearchQuery]);
+
+  const selectPortfolio = (portfolio: Portfolio) => {
+    setSelectedId(portfolio.id);
+    setDraft(structuredClone(portfolio));
+  };
+
+  const createPortfolio = async () => {
+    if (!portfolioForm.name.trim()) { showToast('Give the portfolio a name', 'error'); return; }
+    setSaving(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/portfolios`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ ...portfolioForm, cash: terminalStats.unallocated, holdings: terminalHoldings }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const created: Portfolio = await response.json();
+      setPortfolios(current => [created, ...current]);
+      selectPortfolio(created);
+      setPortfolioForm({ name: '', base_currency: 'INR', benchmark: '', capital: 0, cash: 0, as_of_date: today() });
+      setTerminalHoldings([]);
+      setShowCreatePortfolio(false);
+      showToast('Portfolio created');
+      navigate(`/products/rudra/terminal/${encodeURIComponent(created.id)}`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Portfolio could not be created', 'error');
+    } finally { setSaving(false); }
+  };
+
+  const savePortfolioDefinition = async () => {
+    if (!portfolioForm.name.trim()) { showToast('Give the portfolio a name', 'error'); return; }
+    if (!portfolioForm.as_of_date) { showToast('Choose the portfolio date', 'error'); return; }
+    if (portfolioForm.capital <= 0) { showToast('Enter a portfolio amount greater than zero', 'error'); return; }
+    if (!terminalHoldings.length && (!draft || routePortfolioId === 'new')) { showToast('Add at least one stock to the portfolio', 'error'); return; }
+    if (terminalHoldings.some(holding => !holding.symbol.trim() || holding.quantity <= 0 || holding.average_price <= 0)) {
+      showToast('Every stock needs a symbol, volume and average price', 'error');
+      return;
+    }
+    if (!draft || routePortfolioId === 'new') {
+      await createPortfolio();
+      return;
+    }
+    setSaving(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/portfolios/${encodeURIComponent(draft.id)}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          name: portfolioForm.name,
+          base_currency: portfolioForm.base_currency,
+          benchmark: portfolioForm.benchmark,
+          capital: Number(portfolioForm.capital),
+          cash: terminalStats.unallocated,
+          as_of_date: portfolioForm.as_of_date,
+          holdings: terminalHoldings,
+        }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const saved: Portfolio = await response.json();
+      setDraft(saved);
+      setPortfolios(current => current.map(item => item.id === saved.id ? saved : item));
+      showToast('Portfolio definition saved');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Portfolio could not be saved', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateTerminalHolding = <K extends keyof Holding>(id: string, field: K, value: Holding[K]) => {
+    setHoldingDraft(current => current?.id === id ? { ...current, [field]: value } : current);
+  };
+
+  const saveStock = async () => {
+    if (!holdingDraft || saving) return;
+    if (!draft?.id) { showToast('Open a saved portfolio before adding stocks', 'error'); return; }
+    if (!holdingDraft.symbol.trim()) { showToast(stockSearchQuery.trim() ? 'Choose a matching company from the dropdown. Company search requires the TradingView connection.' : 'Search for and select a company', 'error'); return; }
+    if (!Number.isFinite(holdingDraft.quantity) || holdingDraft.quantity <= 0 || !Number.isFinite(holdingDraft.average_price) || holdingDraft.average_price <= 0) {
+      showToast('Enter a valid quantity and buying price', 'error');
+      return;
+    }
+    const nextHoldings = terminalHoldings.some(item => item.id === holdingDraft.id)
+      ? terminalHoldings.map(item => item.id === holdingDraft.id ? { ...holdingDraft } : item)
+      : [...terminalHoldings, { ...holdingDraft }];
+    const invested = nextHoldings.reduce((sum, item) => sum + item.quantity * item.average_price, 0);
+    setSaving(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/portfolios/${encodeURIComponent(draft.id)}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ holdings: nextHoldings, cash: Number(portfolioForm.capital || 0) - invested }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const saved: Portfolio = await response.json();
+      setDraft(saved);
+      setTerminalHoldings(saved.holdings || []);
+      setPortfolios(current => current.map(item => item.id === saved.id ? saved : item));
+      setHoldingDraft(null);
+      setStockSearchQuery('');
+      setStockSearchResults([]);
+      showToast('Stock saved');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Stock could not be saved', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const hydrateHoldingQuote = async (id: string, requestedSymbol?: string) => {
+    const holding = holdingDraft?.id === id ? holdingDraft : null;
+    const symbol = (requestedSymbol || holding?.symbol || '').trim().toUpperCase();
+    if (!symbol) return;
+    setQuoteLoadingId(id);
+    try {
+      const response = await fetch(`${API_BASE}/api/portfolio-market/quote/${encodeURIComponent(symbol)}`, { headers: getAuthHeaders() });
+      if (!response.ok) throw new Error(await readError(response));
+      const quote = await response.json();
+      setHoldingDraft(current => current?.id === id && current.symbol === symbol ? {
+        ...current,
+        symbol,
+        name: quote.name || current.name,
+        exchange: quote.exchange || current.exchange,
+        quote_currency: quote.quote_currency || current.quote_currency || 'INR',
+        current_price: Number(quote.current_price || current.current_price || 0),
+        previous_close: Number(quote.previous_close || current.previous_close || 0),
+        quote_as_of: quote.quote_as_of || current.quote_as_of,
+      } : current);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Market quote could not load', 'error');
+    } finally {
+      setQuoteLoadingId('');
+    }
+  };
+
+  const addTerminalHolding = () => {
+    const holding = emptyHolding();
+    setHoldingDraft(holding);
+    setSelectedHoldingId(holding.id);
+    setStockSearchQuery('');
+    setStockSearchResults([]);
+  };
+
+  const openHoldingEditor = (holding: Holding) => {
+    setHoldingDraft({ ...holding });
+    setSelectedHoldingId(holding.id);
+    setStockSearchQuery(holding.name || holding.symbol);
+    setStockSearchResults([]);
+  };
+
+  const chooseStockMatch = (match: MarketSearchResult) => {
+    if (!selectedHoldingId) return;
+    setHoldingDraft(current => current?.id === selectedHoldingId ? {
+      ...current,
+      symbol: match.symbol,
+      name: match.name,
+      exchange: match.exchange,
+      sector: match.sector,
+      quote_currency: match.quote_currency || 'INR',
+      current_price: 0,
+      previous_close: 0,
+      quote_as_of: '',
+    } : current);
+    setStockSearchQuery(match.name);
+    setStockSearchResults([]);
+    void hydrateHoldingQuote(selectedHoldingId, match.symbol);
+  };
+
+  const deleteTerminalHolding = (id: string) => {
+    setTerminalHoldings(current => current.filter(item => item.id !== id));
+    if (selectedHoldingId === id) setSelectedHoldingId('');
+    if (holdingDraft?.id === id) setHoldingDraft(null);
+  };
+
+  const closeHoldingEditor = () => {
+    setHoldingDraft(null);
+    setSelectedHoldingId('');
+    setStockSearchQuery('');
+    setStockSearchResults([]);
+  };
+
+  const resizePortfolioSplit = (clientX: number) => {
+    const bounds = portfolioSplitRef.current?.getBoundingClientRect();
+    if (!bounds?.width) return;
+    const next = Math.max(30, Math.min(70, ((clientX - bounds.left) / bounds.width) * 100));
+    setLeftPanePercent(Number(next.toFixed(2)));
+  };
+
+  const startPortfolioSplitResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setIsSplitResizing(true);
+    resizePortfolioSplit(event.clientX);
+  };
+
+  const openPortfolio = (portfolio: Portfolio) => {
+    selectPortfolio(portfolio);
+    navigate(`/products/rudra/terminal/${encodeURIComponent(portfolio.id)}`);
+  };
+
+  const requestDeletePortfolio = (portfolio: Portfolio) => {
+    setConfirmModal({
+      title: 'Delete portfolio?',
+      desc: `“${portfolio.name}” and its saved holdings will be permanently removed. This cannot be undone.`,
+      confirmText: 'Delete portfolio',
+      loadingText: 'Deleting portfolio',
+      isDanger: true,
+      onConfirm: async () => {
+        try {
+          const response = await fetch(`${API_BASE}/api/portfolios/${encodeURIComponent(portfolio.id)}`, {
+            method: 'DELETE',
+            headers: getAuthHeaders(),
+          });
+          if (!response.ok) throw new Error(await readError(response));
+          setPortfolios(current => current.filter(item => item.id !== portfolio.id));
+          setSelectedId(current => current === portfolio.id ? '' : current);
+          setDraft(current => current?.id === portfolio.id ? null : current);
+          showToast('Portfolio deleted');
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : 'Portfolio could not be deleted', 'error');
+          throw error;
+        }
+      },
+    });
+  };
+
+  if (!isTerminal) {
+    return (
+      <div className="portfolio-page-root product-landing" style={{ '--portfolio-accent': PORTFOLIO_ACCENT, '--product-accent': '#88733f', '--product-tint': '#f7f4e9' } as CSSProperties}>
+        <PageGraphics variant="portfolio" accent={PORTFOLIO_ACCENT} />
+        <main className="product-landing-inner rudra-page-main">
+          <ProductPageHero name="RUDRA" description="Portfolio management and analysis" image="/portfolio.jpg"
+            eyebrow="The portfolio perspective" heading={<>See the positions.<br />Understand the whole.</>}
+            body="Build your holdings, follow allocation and performance, and evaluate strategies from your notebooks. Bring portfolio risk, stock research and news into one conversation with Maya."
+            onBack={() => navigate('/home')}
+            action={<>
+              <button type="button" className="product-primary" onClick={() => navigate('/products/rudra/terminal/new')}>New Portfolio<span aria-hidden="true">↗</span></button>
+              <button type="button" className="product-primary product-secondary" onClick={() => savedPortfoliosRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' })}>Saved Portfolios<span aria-hidden="true">↓</span></button>
+            </>}
+            footer={<span className="product-eyebrow">Holdings · Strategies · Research</span>}
+          />
+
+          <section className="portfolio-page-stats">
+            <div className="portfolio-page-section-heading">
+              <div><span className="portfolio-page-kicker">Portfolio estate</span><h2>Aggregate state</h2></div>
+              <span>{loading ? <ActionSpinner label="Loading" compact /> : `${portfolios.length} workspaces`}</span>
+            </div>
+            <div className="portfolio-page-stat-grid">
+              <div><span>Saved portfolios</span><strong>{portfolios.length}</strong><small>Independent workspaces</small></div>
+              <div><span>Total marked value</span><strong>{currency(portfolioStats.totalValue)}</strong><small>Holdings plus cash</small></div>
+              <div><span>Invested capital</span><strong>{currency(portfolioStats.holdingsValue)}</strong><small>Current marked holdings</small></div>
+              <div><span>Available cash</span><strong>{currency(portfolioStats.cash)}</strong><small>Across saved portfolios</small></div>
+              <div><span>Registered holdings</span><strong>{portfolioStats.holdingCount}</strong><small>Positions under analysis</small></div>
+              <div><span>Published strategies</span><strong>{strategies.length}</strong><small>From your notebooks</small></div>
+            </div>
+          </section>
+
+          <section className="portfolio-page-ledger" ref={savedPortfoliosRef} style={{ scrollMarginTop: '100px' }}>
+            <div className="portfolio-page-section-heading">
+              <div><span className="portfolio-page-kicker">Saved portfolios</span><h2>Analysis workspaces</h2></div>
+              <span>{portfolios.length} available</span>
+            </div>
+            {loading ? (
+              <div className="portfolio-page-ledger-state"><ActionSpinner label="Loading portfolios" /></div>
+            ) : (
+              <div className="portfolio-page-table-wrap">
+                <table className="portfolio-page-table">
+                  <thead><tr><th>Portfolio</th><th>Benchmark</th><th>Holdings</th><th>Invested</th><th>Cash</th><th>Total value</th><th>Updated</th><th /></tr></thead>
+                  <tbody>
+                    {portfolios.map(portfolio => {
+                      const invested = (portfolio.holdings || []).reduce((sum, holding) => sum + Number(holding.quantity || 0) * Number(holding.current_price || 0), 0);
+                      return (
+                        <tr key={portfolio.id} onDoubleClick={() => openPortfolio(portfolio)}>
+                          <td><strong>{portfolio.name}</strong><span>{portfolio.id}</span></td>
+                          <td>{portfolio.benchmark || '—'}</td>
+                          <td>{portfolio.holdings?.length || 0}</td>
+                          <td>{currency(invested, portfolio.base_currency)}</td>
+                          <td>{currency(portfolio.cash, portfolio.base_currency)}</td>
+                          <td><strong>{currency(invested + Number(portfolio.cash || 0), portfolio.base_currency)}</strong></td>
+                          <td>{portfolio.updated_at ? new Date(portfolio.updated_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</td>
+                          <td onDoubleClick={event => event.stopPropagation()}>
+                            <div className="portfolio-page-row-actions">
+                              <button type="button" className="portfolio-page-row-action" onClick={() => openPortfolio(portfolio)}>Open terminal</button>
+                              {(!portfolio.access_role || portfolio.access_role === 'OWNER') && <button type="button" className="portfolio-page-row-action is-danger" onClick={() => requestDeletePortfolio(portfolio)} aria-label={`Delete portfolio ${portfolio.name}`}>Delete</button>}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {!portfolios.length && <tr><td colSpan={8} className="portfolio-page-empty">No portfolios yet. Create one to open the analyser terminal.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </main>
+        <Footer accentColor={PORTFOLIO_ACCENT} />
+      </div>
+    );
+  }
+
+  const isNewPortfolio = routePortfolioId === 'new' || !draft;
 
   return (
-    <div style={{ borderTop: '1px solid rgba(15,23,42,0.08)', overflow: 'hidden' }}>
-      <div style={{ padding: '18px 24px', borderBottom: '1px solid rgba(15,23,42,0.08)', fontSize: '8px', fontWeight: 950, color: '#7c6b58', textTransform: 'uppercase', letterSpacing: '0.3em' }}>Breakdown</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
-        {columns.map((column, index) => (
-          <div key={column.title} style={{ borderRight: index < columns.length - 1 ? '1px solid rgba(15,23,42,0.08)' : 'none' }}>
-            <div style={{ padding: '14px 20px', background: '#efe7dc', borderBottom: '1px solid rgba(15,23,42,0.08)', fontSize: '9px', fontWeight: 900, color: '#6b5f52', textTransform: 'uppercase', letterSpacing: '0.16em' }}>{column.title}</div>
-            <div>
-              {column.groups.length ? column.groups.slice(0, 6).map(group => (
-                <div key={group.key} style={{ padding: '14px 20px', borderBottom: '1px solid rgba(15,23,42,0.06)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px', marginBottom: '8px' }}>
-                    <span style={{ fontFamily: MONO, fontSize: '11px', fontWeight: 950, color: '#0f172a', textTransform: 'uppercase' }}>{group.key}</span>
-                    <span style={{ fontFamily: MONO, fontSize: '10px', fontWeight: 950, color: group.stats.pnl >= 0 ? '#047857' : '#b91c1c' }}>{money(group.stats.pnl)}</span>
+    <div className="portfolio-terminal-root" style={{ '--portfolio-accent': PORTFOLIO_ACCENT } as CSSProperties}>
+      <header className="portfolio-terminal-header">
+        <div className="portfolio-terminal-brand">
+          <span>Rudra</span>
+          <strong>{isNewPortfolio ? 'New portfolio' : draft?.name}</strong>
+        </div>
+        <button className="portfolio-terminal-close" onClick={() => navigate('/products/rudra')} aria-label="Close portfolio terminal">×</button>
+      </header>
+
+      <main className="portfolio-terminal-canvas">
+        {loading && routePortfolioId !== 'new' ? (
+          <div className="portfolio-terminal-loading"><ActionSpinner label="Loading portfolio" /></div>
+        ) : (
+          <div
+            ref={portfolioSplitRef}
+            className={`portfolio-split-workspace ${isSplitResizing ? 'is-resizing' : ''}`}
+            style={{ gridTemplateColumns: `minmax(0, ${leftPanePercent}fr) 10px minmax(0, ${100 - leftPanePercent}fr)` }}
+          >
+            <section className="portfolio-construction-pane">
+              <section className="portfolio-compact-stats" aria-label="Portfolio statistics">
+                <div><span>Total amount</span><strong>{currency(terminalStats.totalAmount)}</strong></div>
+                <div className={terminalStats.todayPnl < 0 ? 'is-negative' : terminalStats.todayPnl > 0 ? 'is-positive' : ''}><span>Today P&amp;L</span><strong>{currency(terminalStats.todayPnl)}</strong></div>
+                <div className={terminalStats.totalPnl < 0 ? 'is-negative' : terminalStats.totalPnl > 0 ? 'is-positive' : ''}><span>Total P&amp;L</span><strong>{currency(terminalStats.totalPnl)}</strong></div>
+                <div><span>Stocks</span><strong>{terminalHoldings.filter(item => item.symbol.trim()).length}</strong></div>
+                <div><span>Allocation</span><strong>{terminalStats.allocation.toFixed(1)}%</strong></div>
+                <div className={terminalStats.unallocated < 0 ? 'is-negative' : ''}><span>Available cash</span><strong>{currency(terminalStats.unallocated)}</strong></div>
+              </section>
+
+              <section className="portfolio-holding-list">
+                <header>
+                  <div><span className="portfolio-definition-kicker">Constituents</span><h2>{terminalHoldings.filter(item => item.symbol.trim()).length} stocks</h2></div>
+                  <div className="portfolio-holding-actions">
+                    <button type="button" className="portfolio-save-holdings" disabled={saving || Boolean(holdingDraft) || draft?.access_role === 'VIEWER'} onClick={() => void savePortfolioDefinition()}>{saving ? <ActionSpinner label="Saving" compact /> : 'Save holdings'}</button>
+                    <button type="button" className="portfolio-add-stock" disabled={saving || draft?.access_role === 'VIEWER'} onClick={addTerminalHolding}>+ Add stock</button>
                   </div>
-                  <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', fontSize: '8px', fontWeight: 850, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-                    <span>{group.stats.total} trades</span>
-                    <span>{group.stats.winRate}% win</span>
-                    <span>{group.stats.open} open</span>
-                  </div>
+                </header>
+                {selectedHolding && (
+                  <section className="portfolio-stock-editor portfolio-construction-stock-editor">
+                    <label ref={stockSearchRef} className="portfolio-company-search" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setStockSearchOpen(false); }} onKeyDown={event => {
+                      if (event.key === 'Escape') { event.preventDefault(); stockSearchRef.current?.querySelector('input')?.focus(); setStockSearchOpen(false); return; }
+                      if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+                      event.preventDefault(); setStockSearchOpen(true);
+                      const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('input, button'));
+                      const index = items.indexOf(event.target as HTMLElement);
+                      items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+                    }}><span>Company</span><input autoFocus autoComplete="off" disabled={saving} aria-expanded={stockSearchOpen && (stockSearchLoading || stockSearchResults.length > 0)} aria-controls="portfolio-company-results" onFocus={() => setStockSearchOpen(true)} placeholder="Search company or symbol" value={stockSearchQuery} onChange={event => {
+                      setStockSearchOpen(true);
+                      setStockSearchQuery(event.target.value);
+                      setHoldingDraft(current => current ? { ...current, symbol: '', name: '', sector: '', exchange: '', current_price: 0, previous_close: 0, quote_as_of: '' } : current);
+                    }} />
+                      {stockSearchOpen && (stockSearchLoading || stockSearchResults.length > 0) && <div id="portfolio-company-results" className="portfolio-company-matches">
+                        {stockSearchLoading && <span><ActionSpinner compact label="Searching companies" /></span>}
+                        {!stockSearchLoading && stockSearchResults.map(match => <button type="button" key={`${match.exchange}:${match.symbol}`} onClick={() => chooseStockMatch(match)}><strong>{match.name}</strong><small>{[match.exchange, match.symbol, match.instrument_type].filter(Boolean).join(' · ')}</small></button>)}
+                      </div>}
+                    </label>
+                    <label><span>Quantity</span><input type="number" disabled={saving} min="1" step="1" placeholder="0" value={selectedHolding.quantity || ''} onChange={event => updateTerminalHolding(selectedHolding.id, 'quantity', Number(event.target.value))} /></label>
+                    <label><span>Buying price</span><input type="number" disabled={saving} min="0" step="0.01" placeholder="0.00" value={selectedHolding.average_price || ''} onChange={event => updateTerminalHolding(selectedHolding.id, 'average_price', Number(event.target.value))} /></label>
+                    <button type="button" className="portfolio-save-stock" aria-label={saving ? 'Saving stock' : 'Save stock'} title="Save stock" aria-busy={saving} disabled={saving} onClick={() => void saveStock()}>
+                      {saving
+                        ? <ActionSpinner micro showLabel={false} label="Saving stock" />
+                        : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>}
+                    </button>
+                    <button type="button" className="portfolio-close-stock-editor" disabled={saving} onClick={closeHoldingEditor} aria-label="Close stock editor">×</button>
+                    <div className="portfolio-fetched-stock-data">
+                      <span><small>Symbol</small><strong>{selectedHolding.symbol || 'Select a company'}</strong></span>
+                      <span><small>Exchange</small><strong>{selectedHolding.exchange || '—'}</strong></span>
+                      <span><small>Sector</small><strong>{selectedHolding.sector || '—'}</strong></span>
+                      <span><small>Market price</small><strong>{selectedHolding.current_price ? currency(selectedHolding.current_price, selectedHolding.quote_currency) : (quoteLoadingId === selectedHolding.id ? 'Fetching…' : '—')}</strong></span>
+                      <span><small>Previous close</small><strong>{selectedHolding.previous_close ? currency(selectedHolding.previous_close, selectedHolding.quote_currency) : '—'}</strong></span>
+                    </div>
+                  </section>
+                )}
+              </section>
+
+              <section className="portfolio-constituent-table" aria-label="Portfolio constituents table">
+                <div className="portfolio-holding-list-head"><span>Stock</span><span>Quantity</span><span>Buying price</span><span>Last price</span><span>Today P&amp;L</span><span>Total P&amp;L</span></div>
+                <div className="portfolio-holding-list-body">
+                  {terminalHoldings.map(holding => {
+                    const invested = Number(holding.quantity || 0) * Number(holding.average_price || 0);
+                    const marketValue = Number(holding.quantity || 0) * Number(holding.current_price || holding.average_price || 0);
+                    const multiplier = holding.side === 'SHORT' ? -1 : 1;
+                    const totalPnl = (marketValue - invested) * multiplier;
+                    const current = Number(holding.current_price || holding.average_price || 0);
+                    const todayPnl = Number(holding.quantity || 0) * (current - Number(holding.previous_close || current)) * multiplier;
+                    return (
+                      <div className={`portfolio-holding-list-row ${holding.id === selectedHoldingId ? 'is-selected' : ''}`} key={holding.id}>
+                        <button type="button" className="portfolio-holding-select" disabled={saving || draft?.access_role === 'VIEWER'} onClick={() => openHoldingEditor(holding)}>
+                          <span className="portfolio-holding-name"><strong>{holding.symbol || 'NEW STOCK'}</strong><small>{holding.name || 'TradingView details pending'}</small></span>
+                          <span>{holding.quantity || '—'}</span>
+                          <span>{holding.average_price ? currency(holding.average_price) : '—'}</span>
+                          <span>{holding.current_price ? currency(holding.current_price) : 'Pending'}</span>
+                          <span className={todayPnl < 0 ? 'is-negative' : todayPnl > 0 ? 'is-positive' : ''}>{currency(todayPnl)}</span>
+                          <span className={totalPnl < 0 ? 'is-negative' : totalPnl > 0 ? 'is-positive' : ''}>{currency(totalPnl)}</span>
+                        </button>
+                        <button type="button" className="portfolio-delete-stock" disabled={saving || draft?.access_role === 'VIEWER'} onClick={() => deleteTerminalHolding(holding.id)} aria-label={`Delete ${holding.symbol || 'stock'}`}>×</button>
+                      </div>
+                    );
+                  })}
+                  {!terminalHoldings.length && <button type="button" className="portfolio-stock-empty" disabled={draft?.access_role === 'VIEWER'} onClick={addTerminalHolding}><strong>No stocks added</strong><span>+ Add the first stock</span></button>}
                 </div>
-              )) : (
-                <div style={{ padding: '28px 20px', color: 'rgba(15,23,42,0.35)', fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.14em' }}>No data</div>
-              )}
+              </section>
+
+              {draft?.id && <PortfolioStrategies key={draft.id} portfolioId={draft.id} hasHoldings={Boolean(draft.holdings?.length)} />}
+              {draft?.id && <CompletedTrades key={`ledger-${draft.id}`} portfolioId={draft.id} readOnly={draft.access_role === 'VIEWER' || session?.userName === 'demo'} />}
+
+              {terminalStats.unallocated < 0 && <p className="portfolio-allocation-warning">Allocation exceeds portfolio capital by {currency(Math.abs(terminalStats.unallocated))}.</p>}
+            </section>
+
+            <div
+              className="portfolio-split-resizer"
+              role="separator"
+              aria-label="Resize portfolio and Maya panes"
+              aria-orientation="vertical"
+              aria-valuemin={30}
+              aria-valuemax={70}
+              aria-valuenow={Math.round(leftPanePercent)}
+              tabIndex={0}
+              title="Drag to resize · Arrow keys adjust · Double-click to reset"
+              onPointerDown={startPortfolioSplitResize}
+              onPointerMove={event => { if (isSplitResizing) resizePortfolioSplit(event.clientX); }}
+              onPointerUp={event => { event.currentTarget.releasePointerCapture(event.pointerId); setIsSplitResizing(false); }}
+              onPointerCancel={() => setIsSplitResizing(false)}
+              onDoubleClick={() => setLeftPanePercent(50)}
+              onKeyDown={event => {
+                if (event.key === 'ArrowLeft') { event.preventDefault(); setLeftPanePercent(current => Math.max(30, current - 2)); }
+                if (event.key === 'ArrowRight') { event.preventDefault(); setLeftPanePercent(current => Math.min(70, current + 2)); }
+                if (event.key === 'Home') { event.preventDefault(); setLeftPanePercent(50); }
+              }}
+            >
+              <span aria-hidden="true" />
+              <output>{Math.round(leftPanePercent)}%</output>
             </div>
+
+            <aside className="portfolio-intelligence-pane">
+              {draft?.id && <PortfolioMaya portfolioId={draft.id} portfolioName={draft.name}
+                holdingId={savedHolding?.id} holdingName={savedHolding?.name || savedHolding?.symbol}
+                onPortfolioScope={() => setSelectedHoldingId('')} />}
+            </aside>
           </div>
-        ))}
-      </div>
+        )}
+      </main>
     </div>
   );
 }

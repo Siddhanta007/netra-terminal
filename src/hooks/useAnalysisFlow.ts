@@ -1,4 +1,4 @@
-// Hook — runs the active H2 hypothesis and Weapon Suggestion workflows with abort control.
+// Hook — runs Environment Classification and Alpha Generation with abort control.
 
 import { useRef, useEffect, useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
@@ -163,7 +163,7 @@ export function useAnalysisFlow() {
     };
   }, [selections, notes, liveMarketContext, sysData, selectedNetraState, finalCommand, strikeSelections, saturationSelections, interSelections, recognitionCheckpoints, netraOutput, h1Hypothesis]);
 
-  const triggerNeuralSynthesis = useCallback(async () => {
+  const triggerNeuralSynthesis = useCallback(async (operatorRequest?: string) => {
     if (isEvaluating) return;
     const latestCheckpoint = recognitionCheckpoints[recognitionCheckpoints.length - 1];
     if (recognitionCheckpoints.some(checkpoint => checkpoint.wait?.resolutionStatus === 'OPEN')) {
@@ -181,6 +181,7 @@ export function useAnalysisFlow() {
     const { provider: providerVal, model_id: modelIdVal } = getActiveModel();
     const payload = buildAgentWorkflowRequest({
       sessionId: activeSessionId,
+      userHypothesis: [latestCheckpoint?.hypothesisText?.trim() || notes.command?.trim() || notes.marketPulse?.trim() || '', operatorRequest?.trim() ? `Operator request: ${operatorRequest.trim()}` : ''].filter(Boolean).join('\n\n'),
       provider: providerVal,
       modelId: modelIdVal,
       modelConfig,
@@ -196,7 +197,7 @@ export function useAnalysisFlow() {
       .then((envelope: { status?: string; data?: Record<string, unknown>; thinking?: string; error?: string; raw?: unknown }) => {
         console.info('[NETRA AI] /api/hypotheses/h2/generate envelope', envelope);
         const hypothesis = envelope?.data?.hypothesis as Record<string, unknown> | undefined;
-        if (!hypothesis) throw new Error(envelope?.error || 'Maya returned no H2 proposal');
+        if (!hypothesis) throw new Error(envelope?.error || 'MAYA returned no environment classification');
         const h2Status = String(hypothesis.status || '').toUpperCase();
         const editableHypothesis = getEditableHypothesisText(hypothesis);
         const result = {
@@ -235,13 +236,13 @@ export function useAnalysisFlow() {
         }
         dispatch(setIsEvaluating(false));
         markGuestAiUsed();
-        showToast('Market Pulse Hypothesis proposed');
+        showToast('Environment classification proposed');
       })
       .catch((err: Error) => {
         if (err.name === 'AbortError') { showToast('NETRA Synthesis Stopped', 'info'); return; }
         dispatch(setNetraOutput({ cmd: 'NO ENGAGEMENT', conviction: 'ERROR', size: '0%', synthesis: 'Neural Engine Sync Failure.' }));
         dispatch(setIsEvaluating(false));
-        showToast(`Maya H2 failed: ${err.message || 'Neural engine sync failure'}`, 'error');
+        showToast(`Environment Classification failed: ${err.message || 'Neural engine sync failure'}`, 'error');
       });
   }, [activeSessionId, isEvaluating, recognitionCheckpoints, dispatch, getActiveModel, getAuthHeaders, notes, modelConfig, showToast]);
 
@@ -295,7 +296,7 @@ export function useAnalysisFlow() {
         : [],
       command_note: notes.command || '',
       weapon_thought: notes.weapon_thought || '',
-      trader_thought: thought || undefined,
+      user_hypothesis: thought?.trim() || notes.weapon_thought?.trim() || '',
       provider: providerVal,
       model_config: { ...modelConfig, model_id: modelIdVal },
       image_description: imageDescription,
@@ -317,12 +318,12 @@ export function useAnalysisFlow() {
         console.info('[NETRA AI] weaponPrediction dispatched', data);
         dispatch(setWeaponPrediction(data));   // keeps the shared store in sync (e.g. session snapshot)
         dispatch(setIsPredictingWeapon(false));
-        showToast('Weapon Prediction Ready');
+        showToast('Alpha generation ready');
         return data;                            // returned so the caller can store it per-trade-card
       })
       .catch((err: Error) => {
-        if (err.name === 'AbortError') showToast('Prediction Stopped', 'info');
-        else showToast('Prediction Failure', 'error');
+        if (err.name === 'AbortError') showToast('Alpha generation stopped', 'info');
+        else showToast('Alpha generation failed', 'error');
         dispatch(setIsPredictingWeapon(false));
         return null;
       });

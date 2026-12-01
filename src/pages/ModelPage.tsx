@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import Footer from '../components/Layout/Footer';
+import ProductPageHero from '../components/Layout/ProductPageHero';
+import type { CSSProperties } from 'react';
 import { useSelector } from 'react-redux';
 import { RootState } from '../store';
 import { ModelPageData } from '../utils/modelData';
@@ -11,32 +13,34 @@ import { API_BASE } from '../utils/constants';
 import { useNetraUtils } from '../hooks/useNetraUtils';
 import { fmtDate, SortIcon } from './modelPage/helpers';
 import { PageGraphics } from '../components/UI/PageGraphics';
-import { buildForkName } from '../utils/forkNaming';
+import { ActionSpinner } from '../components/UI/LoadingSpinners';
+import TrishulInstruments from '../features/trishul/TrishulInstruments';
 
 interface Props {
   model: ModelPageData;
   onBack: () => void;
   fetchLogs: (modelId: string) => void;
   resumeSession: (log: TradeLog) => void;
-  forkSession: (log: TradeLog, name: string) => Promise<boolean>;
   onView?: (log: TradeLog) => void;
   initializeMission?: () => void;
+  primaryActionLabel?: string;
   deleteTradeLog?: (id: string) => void;
   downloadCSV?: (modelId: string) => void;
   isDownloading?: boolean;
 }
 
-export default function ModelPage({ model, onBack, fetchLogs, resumeSession, forkSession, onView, initializeMission, deleteTradeLog, downloadCSV, isDownloading }: Props) {
+export default function ModelPage({ model, onBack, fetchLogs, resumeSession, onView, initializeMission, primaryActionLabel = 'Open Terminal', deleteTradeLog, downloadCSV, isDownloading }: Props) {
   const [slideIdx, setSlideIdx] = useState(0);
+  const trishulStrategiesRef = useRef<HTMLDivElement>(null);
+  const savedSessionsRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
   const [sortCol, setSortCol] = useState('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [filterCommand, setFilterCommand] = useState('all');
   const [nameColumnWidth, setNameColumnWidth] = useState(180);
   const nameResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const tradeLogs = useSelector((s: RootState) => s.logs.tradeLogs);
+  const isLoadingTradeLogs = useSelector((s: RootState) => s.logs.isLoadingTradeLogs);
   const modelTradeLogs = useMemo(() => tradeLogs.filter(log => {
     const storedModel = log.model_id || ((log as unknown as { metadata?: { model_id?: string } }).metadata?.model_id) || 'pinaka';
     return storedModel.toLowerCase() === model.id.toLowerCase();
@@ -52,7 +56,7 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsUser, setStatsUser]       = useState('');
 
-  useEffect(() => { fetchLogs(model.id); }, [model.id, fetchLogs]);
+  useEffect(() => { if (model.id !== 'trishul') fetchLogs(model.id); }, [model.id, fetchLogs]);
   useEffect(() => {
     const t = setInterval(() => setSlideIdx(i => (i + 1) % model.slides.length), 6000);
     return () => clearInterval(t);
@@ -67,6 +71,7 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
 
   // Fetch all operators across all models
   useEffect(() => {
+    if (model.id === 'trishul') return;
     fetch(`${API_BASE}/api/users`, { headers: getAuthHeaders() })
       .then(r => r.json())
       .then((users: string[]) => {
@@ -76,9 +81,10 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
       .catch(() => {
         if (username) setAvailableUsers([username]);
       });
-  }, [username, getAuthHeaders]);
+  }, [username, getAuthHeaders, model.id]);
 
   useEffect(() => {
+    if (model.id === 'trishul') return;
     const target = statsUser || username;
     if (!target) return;
     const controller = new AbortController();
@@ -107,10 +113,7 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
   const slide = model.slides[slideIdx];
   const { color } = model;
 
-  const BOX_SHADOW = '0 4px 40px rgba(0,0,0,0.08)';
-  const HERO_BG = model.id === 'pinaka' ? '#eef2ff' : '#fdf6ee';
-  const STATS_BG = '#ffffff';
-  const LEDGER_BG = '#f5f4f0';
+  const LEDGER_BG = '#ffffff';
 
   const handleSort = (col: string) => {
     if (sortCol === col) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
@@ -136,23 +139,19 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
   };
 
   const getSessionCommand = (log: TradeLog) => String(log.phase6?.command || log.session_state?.finalCommand || '—');
-  const getSessionStep = (log: TradeLog) => Number(log.highestStep ?? log.session_state?.highestStep ?? 1);
-  const getSessionProgress = (log: TradeLog) => {
-    const step = getSessionStep(log);
-    return ({ 0: 'Chart Analysis', 1: 'Super HTF', 2: 'HTF Mapping', 3: 'Market Pulse', 4: 'Decision Path', 5: 'Trading Data', 6: 'Maya Terminal Audit' } as Record<number, string>)[step] || `Step ${step}`;
-  };
-  const getBranch = (log: TradeLog) => (log.branch || {}) as Record<string, any>;
-  const getForkPoint = (log: TradeLog) => String(getBranch(log).fork?.label || 'Root Session');
-  const getSessionStatus = (log: TradeLog) => {
-    if (log.auditor || log.phase10) return 'Audited';
-    if (getSessionStep(log) >= 5 || (log.phase9?.length || Object.keys(log.phase_9 || {}).length)) return 'Trading Data';
-    return 'In Progress';
+  const getSessionSummary = (log: TradeLog) => log.session_summary || {
+    schema_version: String(log.schema_version || 'phase3.app.v1'),
+    state_revision: Number(log.state_revision || 0),
+    updated_at: String(log.metadata?.updated_at || log.timestamp || ''),
+    saved_record_count: 0,
+    strategy_count: 0,
+    live_event_count: 0,
+    draft_trade_count: 0,
+    committed_trade_count: 0,
+    maya_event_count: 0,
   };
 
-  const allCommands = Array.from(new Set(modelTradeLogs.map(l => getSessionCommand(l).toUpperCase()).filter(command => command !== '—'))).sort();
-  const hasActiveFilter = filterCommand !== 'all' || search !== '';
 
-  const clearFilters = () => { setFilterCommand('all'); setSearch(''); };
 
   const isWithinSelectedRange = (timestamp?: string) => {
     if (statsTab === 'all') return true;
@@ -175,10 +174,9 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
       if (search) {
         const s = search.toLowerCase();
         const asset = getLogAsset(l).toLowerCase();
-        const command = getSessionCommand(l).toLowerCase();
-        const forkPoint = getForkPoint(l).toLowerCase();
+        const summary = getSessionSummary(l);
         const creator = getLogOperator(l).toLowerCase();
-        if (!asset.includes(s) && !command.includes(s) && !forkPoint.includes(s) && !creator.includes(s) && !fmtDate(l.timestamp).toLowerCase().includes(s) && !(l.name || '').toLowerCase().includes(s)) return false;
+        if (!asset.includes(s) && !creator.includes(s) && !summary.schema_version.toLowerCase().includes(s) && !fmtDate(summary.updated_at || l.timestamp).toLowerCase().includes(s) && !(l.name || '').toLowerCase().includes(s)) return false;
       }
       const selectedUser = statsUser || username;
       if (selectedUser && selectedUser !== 'all') {
@@ -186,21 +184,17 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
         if (creator !== selectedUser.toLowerCase()) return false;
       }
       if (!isWithinSelectedRange(l.timestamp)) return false;
-      if (filterCommand !== 'all') {
-        const cmd = getSessionCommand(l).toUpperCase();
-        if (cmd !== filterCommand) return false;
-      }
       return true;
     })
     .sort((a, b) => {
       let va: string | number = 0, vb: string | number = 0;
-      if (sortCol === 'date') { va = new Date(a.timestamp).getTime(); vb = new Date(b.timestamp).getTime(); }
+      if (sortCol === 'date') { va = new Date(getSessionSummary(a).updated_at || a.timestamp).getTime(); vb = new Date(getSessionSummary(b).updated_at || b.timestamp).getTime(); }
       else if (sortCol === 'asset') { va = getLogAsset(a); vb = getLogAsset(b); }
-      else if (sortCol === 'command') { va = getSessionCommand(a); vb = getSessionCommand(b); }
-      else if (sortCol === 'progress') { va = getSessionStep(a); vb = getSessionStep(b); }
-      else if (sortCol === 'fork') { va = getForkPoint(a); vb = getForkPoint(b); }
-      else if (sortCol === 'branch') { va = getBranch(a).parent_session_id ? 'Fork' : 'Root'; vb = getBranch(b).parent_session_id ? 'Fork' : 'Root'; }
-      else if (sortCol === 'status') { va = getSessionStatus(a); vb = getSessionStatus(b); }
+      else if (sortCol === 'saved') { va = getSessionSummary(a).saved_record_count; vb = getSessionSummary(b).saved_record_count; }
+      else if (sortCol === 'strategies') { va = getSessionSummary(a).strategy_count; vb = getSessionSummary(b).strategy_count; }
+      else if (sortCol === 'events') { va = getSessionSummary(a).live_event_count; vb = getSessionSummary(b).live_event_count; }
+      else if (sortCol === 'drafts') { va = getSessionSummary(a).draft_trade_count; vb = getSessionSummary(b).draft_trade_count; }
+      else if (sortCol === 'trades') { va = getSessionSummary(a).committed_trade_count; vb = getSessionSummary(b).committed_trade_count; }
       else if (sortCol === 'created_by') { va = getLogOperator(a); vb = getLogOperator(b); }
       else if (sortCol === 'name') { va = a.name || ''; vb = b.name || ''; }
       if (va < vb) return sortDir === 'asc' ? -1 : 1;
@@ -214,108 +208,46 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
     return counts;
   }, {});
   const commandEntries = Object.entries(commandCounts).sort((a, b) => b[1] - a[1]);
-  const rootSessionCount = modelTradeLogs.filter(log => !getBranch(log).parent_session_id).length;
-  const forkedSessionCount = modelTradeLogs.length - rootSessionCount;
-  const ledgerGridTemplate = `${nameColumnWidth}px 90px 110px 90px 105px 115px 130px 80px 105px minmax(160px, 1fr)`;
-  const ledgerMinWidth = nameColumnWidth + 1077;
+  const ledgerGridTemplate = `${nameColumnWidth}px minmax(68px, .65fr) 86px minmax(76px, .7fr) 72px 72px 72px 68px 68px minmax(92px, .9fr)`;
+  // Includes the remaining column minimums, grid gaps, and horizontal padding.
+  // The default 180px name column now fits the standard model-page card.
+  const ledgerMinWidth = nameColumnWidth + 802;
 
   return (
-    <div style={{ background: '#eef0f5', flex: 1, position: 'relative', overflowX: 'hidden' }}>
-      <PageGraphics variant={model.id === 'pinaka' ? 'model-pinaka' : 'model-trishul'} accent={color} opacity={1} />
+    <div className="model-page-root product-landing" style={{ '--product-accent': color, '--product-tint': model.id === 'pinaka' ? '#eef3fa' : '#faf2e9' } as CSSProperties}>
+      <PageGraphics variant={model.id === 'pinaka' ? 'model-pinaka' : 'model-trishul'} accent={color} opacity={0.8} />
+      <div className="product-landing-inner">
+        <ProductPageHero name={model.name} description={model.type} image={model.image}
+          eyebrow={slide.label} heading={slide.heading} body={slide.body} onBack={onBack}
+          action={model.id === 'trishul'
+            ? <button type="button" className="product-primary" onClick={() => trishulStrategiesRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' })}>Explore Strategies<span aria-hidden="true">↓</span></button>
+            : <>
+              {initializeMission && <button type="button" className="product-primary" onClick={initializeMission}>{model.id === 'pinaka' ? 'New Terminal Session' : primaryActionLabel}<span aria-hidden="true">↗</span></button>}
+              <button type="button" className="product-primary product-secondary" onClick={() => savedSessionsRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' })}>Saved Terminal Sessions<span aria-hidden="true">↓</span></button>
+            </>}
+          footer={<><div className="product-slide-tabs" aria-label={`${model.name} overview slides`}>{model.slides.map((item, i) => <button type="button" key={item.label} onClick={() => setSlideIdx(i)} aria-label={item.label} aria-current={i === slideIdx ? 'true' : undefined} />)}</div><span className="product-slide-counter">{String(slideIdx + 1).padStart(2, '0')} / {String(model.slides.length).padStart(2, '0')}</span></>}
+        />
 
-      <div style={{ maxWidth: '1280px', width: '100%', margin: '0 auto', padding: '40px 48px 0', position: 'relative', zIndex: 1 }}>
-
-        {/* ── HEADER ── */}
-        <div style={{ marginBottom: '48px', paddingBottom: '28px', borderBottom: `1px solid ${color}35` }}>
-
-          {/* Row 1: Back */}
-          <button
-            onClick={onBack}
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'none', border: 'none', cursor: 'pointer', color: '#475569', fontSize: '11px', fontWeight: 700, letterSpacing: '0.15em', textTransform: 'uppercase', fontFamily: 'inherit', padding: 0, marginBottom: '16px' }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="15 18 9 12 15 6" /></svg>
-            Back
-          </button>
-
-          {/* Row 2: Big model name */}
-          <div style={{ marginBottom: '12px' }}>
-            <span style={{ fontSize: '80px', fontWeight: 950, color, textTransform: 'uppercase', letterSpacing: '-0.05em', lineHeight: 0.88 }}>{model.name}</span>
+        {model.id === 'trishul' ? <div ref={trishulStrategiesRef} style={{ scrollMarginTop: '100px' }}><TrishulInstruments /></div> : <>
+        {/* ── SECTION 2: MODEL PARAMETERS ── */}
+        <section className="product-model-parameters" aria-label="Model parameters">
+          <h2>Model Parameters</h2>
+          <div className="product-parameter-grid">
+            {model.params.map(p => (
+              <div key={p.label}>
+                <span>{p.label}</span>
+                <p>{p.value}</p>
+              </div>
+            ))}
           </div>
+        </section>
 
-          {/* Row 3: Subtitle + all boxes */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a', letterSpacing: '0.02em' }}>{model.type}</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {initializeMission && (
-                <button
-                  onClick={initializeMission}
-                  style={{ height: '34px', padding: '0 20px', background: '#4169E1', border: 'none', cursor: 'pointer', fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.15em', color: '#ffffff', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: '8px', transition: 'opacity 150ms' }}
-                  onMouseEnter={e => { e.currentTarget.style.opacity = '0.85'; }}
-                  onMouseLeave={e => { e.currentTarget.style.opacity = '1'; }}
-                >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                  Start Trading Session
-                </button>
-              )}
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', border: `1px solid ${color}60`, padding: '5px 16px', background: `${color}18` }}>
-                <div style={{ width: '5px', height: '5px', background: color }} />
-                <span style={{ fontSize: '8px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.35em', color }}>{model.code} · {model.type}</span>
-              </div>
-              {model.status === 'planning' && (
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', border: '1px solid #d9770660', padding: '5px 14px', background: '#ece8df' }}>
-                  <span style={{ fontSize: '8px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.3em', color: '#d97706' }}>In Development</span>
-                </div>
-              )}
-              {model.status === 'live' && (
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', border: '1px solid #10b98160', padding: '5px 14px', background: '#d1fae5' }}>
-                  <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#10b981', boxShadow: '0 0 6px #10b981' }} />
-                  <span style={{ fontSize: '8px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.2em', color: '#059669' }}>Live</span>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-
-        {/* ── SECTION 1: HERO SLIDER ── */}
-        <div style={{ marginBottom: '28px' }}>
-          <div style={{ background: HERO_BG, boxShadow: BOX_SHADOW, minHeight: '520px', display: 'flex', overflow: 'hidden' }}>
-
-            {/* Left — image with diagonal clip */}
-            <div style={{ position: 'relative', flexShrink: 0, width: '42%', clipPath: 'polygon(0 0, 100% 0, 88% 100%, 0 100%)', overflow: 'hidden' }}>
-              <img src={model.image} alt={model.name} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center' }} />
-              <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(135deg, rgba(0,0,0,0.65) 0%, rgba(0,0,0,0.3) 70%, transparent 100%)' }} />
-              <div style={{ position: 'relative', zIndex: 1, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', padding: '52px 56px 52px 52px' }}>
-                <div style={{ height: '2px', background: color, width: '56px' }} />
-              </div>
-            </div>
-
-            {/* Right — slide text */}
-            <div style={{ flex: 1, padding: '60px 64px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ fontSize: '8px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.35em', color: slide.accent, marginBottom: '20px' }}>{slide.label}</div>
-                <h2 style={{ fontSize: '34px', fontWeight: 800, color: '#0f172a', lineHeight: 1.2, letterSpacing: '-0.03em', margin: '0 0 28px 0' }}>{slide.heading}</h2>
-                <p style={{ fontSize: '16px', fontWeight: 500, color: '#475569', lineHeight: 1.8, margin: 0, maxWidth: '560px' }}>{slide.body}</p>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', paddingTop: '40px' }}>
-                {model.slides.map((_, i) => (
-                  <button key={i} onClick={() => setSlideIdx(i)} style={{ width: i === slideIdx ? '32px' : '6px', height: '4px', borderRadius: '2px', background: i === slideIdx ? color : `${color}50`, border: 'none', cursor: 'pointer', padding: 0, transition: 'all 400ms ease' }} />
-                ))}
-                <span style={{ marginLeft: '12px', fontSize: '9px', fontWeight: 700, fontFamily: 'monospace', color: 'rgba(15,23,42,0.4)', letterSpacing: '0.1em' }}>
-                  {String(slideIdx + 1).padStart(2, '0')} / {String(model.slides.length).padStart(2, '0')}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* ── SECTION 2: STATS + PARAMS ── */}
-        <div style={{ marginBottom: '28px' }}>
-          <div style={{ background: STATS_BG, boxShadow: BOX_SHADOW }}>
-            <div style={{ height: '4px', background: color }} />
+        {/* ── SECTION 3: STATS AND TERMINAL SESSIONS ── */}
+        <div className="product-panel" style={{ background: '#fff' }}>
+          <div>
 
             {/* Tab bar */}
-            <div style={{ padding: '0 28px', borderBottom: `1px solid ${color}20`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div className="product-stats-rail">
               <div style={{ display: 'flex' }}>
                 {([
                   { key: 'today', label: 'Today' },
@@ -364,7 +296,9 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
             {/* TODAY content */}
             {statsTab === 'today' && (
               !dailyStats ? (
-                <div style={{ padding: '40px 28px', textAlign: 'center', color: 'rgba(15,23,42,0.3)', fontSize: '11px' }}>{statsLoading ? 'Loading…' : 'No data'}</div>
+                <div className="model-page-data-state">
+                  {statsLoading ? <ActionSpinner label="Loading analytics" compact /> : <span>No data</span>}
+                </div>
               ) : (
                 <>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', borderBottom: `1px solid ${color}18` }}>
@@ -417,7 +351,9 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
             {/* RANGE content */}
             {statsTab !== 'today' && (
               !rangeStats ? (
-                <div style={{ padding: '40px 28px', textAlign: 'center', color: 'rgba(15,23,42,0.3)', fontSize: '11px' }}>{statsLoading ? 'Loading…' : 'No data'}</div>
+                <div className="model-page-data-state">
+                  {statsLoading ? <ActionSpinner label="Loading analytics" compact /> : <span>No data</span>}
+                </div>
               ) : (
                 <>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', borderBottom: `1px solid ${color}18` }}>
@@ -451,8 +387,8 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
               )
             )}
 
-            {/* Row 2: Session command and branch summary */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderBottom: `1px solid ${color}20` }}>
+            {/* Session command summary */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr', borderBottom: `1px solid ${color}20` }}>
               <div style={{ padding: '24px 28px', borderRight: `1px solid ${color}20` }}>
                 <div style={{ fontSize: '8px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.25em', color, marginBottom: '16px' }}>Command Distribution</div>
                 {commandEntries.length === 0 ? (
@@ -475,33 +411,12 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
                 )}
               </div>
 
-              <div style={{ padding: '24px 28px' }}>
-                <div style={{ fontSize: '8px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.25em', color, marginBottom: '16px' }}>Branch Summary</div>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: '32px' }}>
-                  <div><span style={{ fontSize: '36px', fontWeight: 950, color, fontFamily: 'monospace' }}>{rootSessionCount}</span><span style={{ marginLeft: '8px', fontSize: '10px', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>Roots</span></div>
-                  <div><span style={{ fontSize: '36px', fontWeight: 950, color, fontFamily: 'monospace' }}>{forkedSessionCount}</span><span style={{ marginLeft: '8px', fontSize: '10px', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>Forks</span></div>
-                </div>
-              </div>
+
             </div>
 
-            {/* Model params grid */}
-            <div style={{ padding: '28px 28px' }}>
-              <div style={{ fontSize: '8px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.3em', color, marginBottom: '16px' }}>Model Parameters</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0' }}>
-                {model.params.map((p, i) => (
-                  <div key={p.label} style={{ display: 'grid', gridTemplateColumns: '140px 1fr', padding: '10px 0', borderBottom: `1px solid ${color}20`, gap: '16px', alignItems: 'baseline', gridColumn: undefined }}>
-                    <span style={{ fontSize: '9px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.12em', color: 'rgba(15,23,42,0.5)' }}>{p.label}</span>
-                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>{p.value}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
-        </div>
 
-        {/* ── SECTION 3: TRADE LEDGER ── */}
-        <div>
-          <div style={{ background: LEDGER_BG, boxShadow: BOX_SHADOW }}>
+          <div ref={savedSessionsRef} style={{ scrollMarginTop: '100px' }}>
 
             {/* Ledger header */}
             <div style={{ padding: '18px 28px', borderBottom: `1px solid ${color}18` }}>
@@ -511,47 +426,7 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
                 {/* Search */}
                 <div style={{ flex: 1, position: 'relative' }}>
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="rgba(15,23,42,0.35)" strokeWidth="2" style={{ position: 'absolute', left: '9px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-                  <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search session, asset, command, fork point..." style={{ width: '100%', height: '30px', paddingLeft: '28px', paddingRight: '10px', border: `1px solid ${color}22`, background: `${color}06`, outline: 'none', fontSize: '11px', color: '#0f172a', fontFamily: 'inherit', boxSizing: 'border-box' }} />
-                </div>
-
-                {/* Filter button + dropdown */}
-                <div style={{ position: 'relative', flexShrink: 0 }}>
-                  <button
-                    onClick={() => setFilterOpen(o => !o)}
-                    style={{ height: '30px', padding: '0 12px', display: 'flex', alignItems: 'center', gap: '6px', border: `1px solid ${hasActiveFilter ? color : 'rgba(15,23,42,0.18)'}`, background: hasActiveFilter ? `${color}10` : '#ffffff', color: hasActiveFilter ? color : 'rgba(15,23,42,0.5)', cursor: 'pointer', fontFamily: 'inherit', fontSize: '8px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.12em', transition: 'all 150ms' }}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="4" y1="6" x2="20" y2="6"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="11" y1="18" x2="13" y2="18"/></svg>
-                    Filter
-                    {hasActiveFilter && <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: color, flexShrink: 0 }} />}
-                  </button>
-
-                  {filterOpen && (
-                    <>
-                      <div style={{ position: 'fixed', inset: 0, zIndex: 10 }} onClick={() => setFilterOpen(false)} />
-                      <div style={{ position: 'absolute', top: '36px', right: 0, width: '280px', background: '#ffffff', border: `1px solid ${color}28`, padding: '16px', zIndex: 20, boxShadow: '0 8px 24px rgba(0,0,0,0.10)' }}>
-
-                        {/* Command */}
-                        {allCommands.length > 0 && (
-                          <div style={{ marginBottom: '14px' }}>
-                            <div style={{ fontSize: '8px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.18em', color: 'rgba(15,23,42,0.4)', marginBottom: '8px' }}>Command</div>
-                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                              {(['all', ...allCommands]).map(v => {
-                                const active = filterCommand === v;
-                                return <button key={v} onClick={() => setFilterCommand(v)} style={{ height: '24px', padding: '0 10px', fontSize: '8px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em', border: `1px solid ${active ? color : 'rgba(15,23,42,0.15)'}`, background: active ? `${color}12` : 'transparent', color: active ? color : 'rgba(15,23,42,0.45)', cursor: 'pointer', fontFamily: 'inherit' }}>{v === 'all' ? 'All' : v}</button>;
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-	                        {/* Clear */}
-                        {hasActiveFilter && (
-                          <button onClick={() => { clearFilters(); setFilterOpen(false); }} style={{ width: '100%', height: '28px', marginTop: '4px', fontSize: '8px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.15em', border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.05)', color: '#ef4444', cursor: 'pointer', fontFamily: 'inherit' }}>
-                            ✕ Clear All Filters
-                          </button>
-                        )}
-                      </div>
-                    </>
-                  )}
+                  <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search session, asset, operator..." style={{ width: '100%', height: '30px', paddingLeft: '28px', paddingRight: '10px', border: `1px solid ${color}22`, background: `${color}06`, outline: 'none', fontSize: '11px', color: '#0f172a', fontFamily: 'inherit', boxSizing: 'border-box' }} />
                 </div>
 
                 {/* Download CSV */}
@@ -564,7 +439,7 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
                     onMouseLeave={e => { e.currentTarget.style.background = `${color}08`; }}
                   >
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                    {isDownloading ? 'Exporting…' : 'Export CSV'}
+                    {isDownloading ? <ActionSpinner label="Exporting" micro /> : 'Export CSV'}
                   </button>
                 )}
 
@@ -572,7 +447,11 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
               </div>
             </div>
 
-            {filteredLogs.length === 0 && modelTradeLogs.length === 0 ? (
+            {isLoadingTradeLogs ? (
+              <div className="model-page-data-state model-page-ledger-loading">
+                <ActionSpinner label="Loading terminal sessions" />
+              </div>
+            ) : filteredLogs.length === 0 && modelTradeLogs.length === 0 ? (
               <div style={{ padding: '80px 36px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', opacity: 0.3 }}>
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
                 <span style={{ fontSize: '9px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.2em' }}>No terminal sessions recorded yet</span>
@@ -584,17 +463,17 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
             ) : (
               <div style={{ width: '100%', overflowX: 'auto', overflowY: 'hidden', scrollbarGutter: 'stable' }}>
                 {/* Column headers (sortable) */}
-                <div style={{ display: 'grid', gridTemplateColumns: ledgerGridTemplate, minWidth: `${ledgerMinWidth}px`, boxSizing: 'border-box', padding: '10px 28px', borderBottom: `1px solid ${color}20`, gap: '8px', background: `${color}08` }}>
+                <div style={{ display: 'grid', gridTemplateColumns: ledgerGridTemplate, minWidth: `${ledgerMinWidth}px`, boxSizing: 'border-box', padding: '10px 28px', borderBottom: `1px solid ${color}20`, gap: '8px', background: 'transparent' }}>
                   {([
                     { key: 'name', label: 'Name' },
                     { key: 'created_by', label: 'Operator' },
-                    { key: 'date', label: 'Date' },
+                    { key: 'date', label: 'Updated' },
                     { key: 'asset', label: 'Asset' },
-                    { key: 'command', label: 'Command' },
-                    { key: 'progress', label: 'Progress' },
-                    { key: 'fork', label: 'Fork Point' },
-                    { key: 'branch', label: 'Branch' },
-                    { key: 'status', label: 'Status' },
+                    { key: 'saved', label: 'Saved Data' },
+                    { key: 'strategies', label: 'Strategies' },
+                    { key: 'events', label: 'Live Events' },
+                    { key: 'drafts', label: 'Drafts' },
+                    { key: 'trades', label: 'Trades' },
                     { key: '', label: '' },
                   ] as { key: string; label: string }[]).map(h => (
                     <button
@@ -639,31 +518,26 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
 
                 {filteredLogs.map((log, rowIdx) => {
                   const isExpanded = expandedId === log.id;
-                  const branch = getBranch(log);
-                  const isFork = !!branch.parent_session_id;
-                  const accentLine = isFork ? color : 'transparent';
-                  const cmd = getSessionCommand(log);
-                  const progress = getSessionProgress(log);
-                  const status = getSessionStatus(log);
+                  const summary = getSessionSummary(log);
 
                   return (
                     <div key={log.id}>
                       {/* Main row */}
                       <div
                         onClick={() => setExpandedId(isExpanded ? null : log.id)}
-                        style={{ display: 'grid', gridTemplateColumns: ledgerGridTemplate, minWidth: `${ledgerMinWidth}px`, boxSizing: 'border-box', padding: '13px 28px', borderBottom: `1px solid ${color}0e`, gap: '8px', alignItems: 'center', borderLeft: `3px solid ${accentLine}`, background: isExpanded ? `${color}12` : (rowIdx % 2 === 0 ? `${color}0d` : LEDGER_BG), transition: 'background 150ms', cursor: 'pointer' }}
+                        style={{ display: 'grid', gridTemplateColumns: ledgerGridTemplate, minWidth: `${ledgerMinWidth}px`, boxSizing: 'border-box', padding: '13px 28px', borderBottom: `1px solid ${color}0e`, gap: '8px', alignItems: 'center', background: 'transparent', cursor: 'pointer' }}
                         onMouseEnter={e => { if (!isExpanded) e.currentTarget.style.background = `${color}16`; }}
-                        onMouseLeave={e => { if (!isExpanded) e.currentTarget.style.background = rowIdx % 2 === 0 ? `${color}0d` : LEDGER_BG; }}
+                        onMouseLeave={e => { if (!isExpanded) e.currentTarget.style.background = LEDGER_BG; }}
                       >
                         <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={log.name || '—'}>{log.name || '—'}</span>
                         <span style={{ fontSize: '10px', fontWeight: 700, fontFamily: 'monospace', color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={getLogOperator(log) || '—'}>{getLogOperator(log) || '—'}</span>
-                        <span style={{ fontSize: '11px', fontWeight: 600, color: '#334155', fontFamily: 'monospace' }}>{fmtDate(log.timestamp)}</span>
+                        <span style={{ fontSize: '11px', fontWeight: 600, color: '#334155', fontFamily: 'monospace' }}>{fmtDate(summary.updated_at || log.timestamp)}</span>
                         <span style={{ fontSize: '11px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={getLogAsset(log) || '—'}>{getLogAsset(log) || '—'}</span>
-                        <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '0.06em', color, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cmd}</span>
-                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={progress}>{progress}</span>
-                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#334155', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={getForkPoint(log)}>{getForkPoint(log)}</span>
-                        <span style={{ fontSize: '9px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.08em', color: isFork ? color : '#64748b' }} title={isFork ? String(branch.parent_session_id) : 'Root session'}>{isFork ? 'Fork' : 'Root'}</span>
-                        <span style={{ fontSize: '9px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.06em', color: status === 'Audited' ? '#10b981' : status === 'Trading Data' ? color : '#f59e0b' }}>{status}</span>
+                        <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', color }}>{summary.saved_record_count}</span>
+                        <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', color: '#475569' }}>{summary.strategy_count}</span>
+                        <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', color: '#475569' }}>{summary.live_event_count}</span>
+                        <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', color: '#475569' }}>{summary.draft_trade_count}</span>
+                        <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', color: summary.committed_trade_count > 0 ? '#059669' : '#64748b' }}>{summary.committed_trade_count}</span>
 
                         {/* Action buttons */}
                         <div onClick={e => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
@@ -675,18 +549,6 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
                             onMouseLeave={e => { e.currentTarget.style.background = 'rgba(16,185,129,0.08)'; }}
                           >
                             Resume
-                          </button>
-                          {/* Fork */}
-                          <button
-                            onClick={() => {
-                              const name = window.prompt('Fork name:', buildForkName(log.name || String(log.id), 'Manual Branch')) ?? '';
-                              if (name) void forkSession(log, name);
-                            }}
-                            style={{ height: '22px', padding: '0 8px', fontSize: '8px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em', border: `1px solid ${color}38`, background: `${color}10`, color, cursor: 'pointer', fontFamily: 'inherit', transition: 'all 150ms' }}
-                            onMouseEnter={e => { e.currentTarget.style.background = `${color}25`; }}
-                            onMouseLeave={e => { e.currentTarget.style.background = `${color}10`; }}
-                          >
-                            Fork
                           </button>
                           {/* Delete */}
                           {deleteTradeLog && (
@@ -705,20 +567,22 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
 
                       {/* Expanded detail row */}
                       {isExpanded && (
-                        <div style={{ minWidth: `${ledgerMinWidth}px`, boxSizing: 'border-box', padding: '16px 28px 20px 31px', borderBottom: `1px solid ${color}15`, background: `${color}05`, display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px 24px' }}>
+                        <div style={{ minWidth: `${ledgerMinWidth}px`, boxSizing: 'border-box', padding: '16px 28px 20px 31px', borderBottom: `1px solid ${color}15`, background: 'transparent', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px 24px' }}>
                           {[
                             { label: 'Session Name', value: log.name || '—' },
-                            { label: 'Command', value: cmd },
                             { label: 'Session ID', value: String(log.id) },
                             { label: 'Model', value: log.model_id || model.id },
                             { label: 'Operator', value: getLogOperator(log) || '—' },
-                            { label: 'Progress', value: progress },
-                            { label: 'Fork Point', value: getForkPoint(log) },
-                            { label: 'Branch Type', value: isFork ? 'Forked Session' : 'Root Session' },
-                            { label: 'Parent Session ID', value: branch.parent_session_id ? String(branch.parent_session_id) : '—' },
-                            { label: 'Root Session ID', value: branch.root_session_id ? String(branch.root_session_id) : String(log.id) },
-                            { label: 'Status', value: status },
+                            { label: 'Schema', value: summary.schema_version },
+                            { label: 'State Revision', value: String(summary.state_revision) },
+                            { label: 'Saved Data Records', value: String(summary.saved_record_count) },
+                            { label: 'Selected Strategies', value: String(summary.strategy_count) },
+                            { label: 'Live Events', value: String(summary.live_event_count) },
+                            { label: 'Maya Events', value: String(summary.maya_event_count) },
+                            { label: 'Trade Drafts', value: String(summary.draft_trade_count) },
+                            { label: 'Committed Trades', value: String(summary.committed_trade_count) },
                             { label: 'Created At', value: log.timestamp || '—' },
+                            { label: 'Updated At', value: summary.updated_at || '—' },
                           ].map(item => (
                             <div key={item.label}>
                               <div style={{ fontSize: '8px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.15em', color: 'rgba(15,23,42,0.45)', marginBottom: '4px' }}>{item.label}</div>
@@ -735,6 +599,7 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, for
           </div>
         </div>
 
+        </>}
       </div>
       <Footer accentColor={color} />
     </div>

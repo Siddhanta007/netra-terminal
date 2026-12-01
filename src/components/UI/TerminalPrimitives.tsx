@@ -71,6 +71,7 @@ export function TerminalComponentHeader({
       className={`terminal-component-header ${collapsible ? 'is-collapsible' : ''} ${className}`.trim()}
       onClick={collapsible ? onToggle : undefined}
       role={collapsible ? 'button' : undefined}
+      aria-expanded={collapsible ? open : undefined}
       tabIndex={collapsible ? 0 : undefined}
       onKeyDown={collapsible ? event => {
         if (event.key === 'Enter' || event.key === ' ') {

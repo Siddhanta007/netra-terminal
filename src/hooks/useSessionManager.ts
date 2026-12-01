@@ -1,10 +1,11 @@
-// Hook — trade-session lifecycle: create, load, fork, persist and reset a session and its full analysis state.
+// Hook — trade-session lifecycle: create, load, persist and reset a session and its full analysis state.
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { RootState, AppDispatch } from '../store';
 import { setSession, setActiveSessionId, setIsLoggingIn, setSessionInput } from '../store/slices/sessionSlice';
+import { setCurrentModel } from '../store/slices/modelSlice';
 import { setPrepStep, setActiveView, setIsLoggerOpen, setAiPaneOpen, setMobileMenuOpen } from '../store/slices/uiSlice';
 import {
   setHighestStep, setSelections, setNotes, setInterSelections, setStrikeSelections, setSaturationSelections,
@@ -16,19 +17,23 @@ import {
   setLiveMarketContext,
   setH1Hypothesis,
   setH1Proposal,
+  setRegimeAnalysis,
+  setRegimeProposal,
 } from '../store/slices/analysisSlice';
 import { setTradeName, setActiveEditLog, setEditFormData, setAuditData, setIsAuditing } from '../store/slices/logsSlice';
 import { registerSession, updateSession, setActiveRegistryId } from '../store/slices/sessionRegistrySlice';
-import { saveState } from '../utils/storage';
+import { saveState, saveUserState } from '../utils/storage';
 import { API_BASE } from '../utils/constants';
+import { clearAccessToken, setAccessToken } from '../utils/authToken';
+import { netraApi } from '../store/api/netraApi';
+import { clearWorkspace } from '../store/slices/workspaceSlice';
 import { useNetraUtils } from './useNetraUtils';
-import { TradeLog, SessionMeta, TradePhase2, TradePhase3, TradePhase4, TradePhase8, TradePhase9Card, TradePhase1, WaitSelections, RecognitionCheckpoint, H1Hypothesis, H2Hypothesis } from '../types';
+import { TradeLog, SessionMeta, TradePhase2, TradePhase3, TradePhase4, TradePhase8, TradePhase9Card, TradePhase1, WaitSelections, RecognitionCheckpoint, H1Hypothesis, H2Hypothesis, RegimeAnalysis, Selections, Notes } from '../types';
 import { buildPhase9TradeBlock, buildTradeMetadata } from '../types/tradeStorageSchema';
-import { tradeCardsStorageKey } from '../features/terminal/phases/phase-10-mission-control/missionControl/helpers';
-import { buildForkName } from '../utils/forkNaming';
+import { tradeCardsStorageKey } from '../features/trades/helpers';
 import { aiSuggestionText, compactLatestWaitCheckpoint } from '../utils/aiContext';
 
-type SessionClearBoundary = 'pre_session' | 'htf' | 'market_pulse' | 'decision_path' | 'pinaka_state' | 'command';
+type SessionClearBoundary = 'pre_session' | 'htf' | 'regime' | 'market_pulse' | 'decision_path' | 'pinaka_state' | 'command';
 
 interface SaveSessionOptions {
   silent?: boolean;
@@ -112,6 +117,7 @@ function resolveLogState(log: TradeLog) {
   const p2 = log.phase2 as TradePhase2 | undefined;
   const p3 = log.phase3 as TradePhase3 | undefined;
   const p4 = log.phase4 as TradePhase4 | undefined;
+  const phaseRegime = log.phaseRegime as Record<string, unknown> | undefined;
   const p8 = log.phase8 as TradePhase8 | undefined;
   const netraOut = (log.phase5 ?? s?.netraOutput ?? null) as RecognitionCheckpoint['output'];
   const h2Current = (log.hypothesis_chain?.h2?.current?.status === 'CONFIRMED'
@@ -132,10 +138,13 @@ function resolveLogState(log: TradeLog) {
     stepTimestamps:(log.stepTimestamps ?? s?.stepTimestamps ?? {}) as Record<string, string>,
     preSessionContext: p2?.selections ?? (s?.selections?.preSessionContext ?? (s?.selections as any)?.realBias ?? {}) as Record<string,string>,
     htfStructure:  p3?.selections ?? (s?.selections?.htfStructure ?? {}) as Record<string,string>,
+    marketRegime:  (phaseRegime?.selections ?? s?.selections?.marketRegime ?? {}) as Record<string,string>,
     marketPulse:   p4?.marketPulse ?? (s?.selections?.marketPulse ?? {}) as Record<string,string>,
     liquidityCtx:  p4?.liquidityContext ?? (s?.selections?.liquidityContext ?? {}) as Record<string,string>,
+    executionObservations: (s?.selections?.executionObservations ?? {}) as Record<string, unknown>,
     note2:  p2?.note ?? s?.notes?.preSessionContext ?? (s?.notes as any)?.realBias ?? '',
     note3:  p3?.note ?? s?.notes?.htfStructure ?? '',
+    noteRegime: String(phaseRegime?.note ?? s?.notes?.marketRegime ?? ''),
     note4mp:p4?.marketPulse_note ?? s?.notes?.marketPulse ?? '',
     note4lq:p4?.liquidityContext_note ?? s?.notes?.liquidityContext ?? '',
     noteCommand: h2Current?.hypothesis ?? h2Proposal?.hypothesis ?? s?.notes?.command ?? '',
@@ -170,6 +179,10 @@ function resolveLogState(log: TradeLog) {
           ? s.hypothesisH1
           : null
     ) as H1Hypothesis | null,
+    regimeAnalysis: ((log.regime_detection as Record<string, any> | undefined)?.current
+      ?? s?.regimeAnalysis ?? null) as RegimeAnalysis | null,
+    regimeProposal: ((log.regime_detection as Record<string, any> | undefined)?.proposal
+      ?? s?.regimeProposal ?? null) as RegimeAnalysis | null,
     h2Confirmed: !!h2Current,
   };
 }
@@ -194,8 +207,8 @@ export function useSessionManager() {
   // current values without a stale closure, regardless of dependency arrays.
   const analysisRef = useRef({
     highestStep: 1,
-    selections: { preSessionContext: {}, htfStructure: {}, marketPulse: {}, liquidityContext: {} },
-    notes: { preSessionContext: '', htfStructure: '', marketPulse: '', liquidityContext: '' },
+    selections: { preSessionContext: {}, htfStructure: {}, marketRegime: {}, marketPulse: {}, liquidityContext: {}, executionObservations: {} } as Selections,
+    notes: { preSessionContext: '', htfStructure: '', marketRegime: '', marketPulse: '', liquidityContext: '' } as Notes,
     interSelections: { pattern: '', friction: '', sweep: '', response: '', reversion: '', flip: '' },
     strikeSelections: { impulseQuality: '', continuationZone: '', pullbackDepth: '', pullbackQuality: '', zoneReaction: '', continuationTrigger: '', compressionQuality: '', breakoutEnergy: '', postBreakoutBehaviour: '', boundaryBreakQuality: '', acceptanceQuality: '', entryPattern: '' },
     saturationSelections: {} as Record<string, string>,
@@ -217,10 +230,22 @@ export function useSessionManager() {
     liveMarketContext: {} as Record<string, unknown>,
     h1Hypothesis: null as H1Hypothesis | null,
     h1Proposal: null as H1Hypothesis | null,
+    regimeAnalysis: null as RegimeAnalysis | null,
+    regimeProposal: null as RegimeAnalysis | null,
   });
   const saveQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const revisionSessionIdRef = useRef<string | null>(null);
   const stateRevisionRef = useRef(0);
+  useEffect(() => {
+    const synchronizeRevision = (event: Event) => {
+      const detail = (event as CustomEvent<{sessionId: string; revision: number}>).detail;
+      if (detail?.sessionId === revisionSessionIdRef.current) {
+        stateRevisionRef.current = Math.max(stateRevisionRef.current, detail.revision);
+      }
+    };
+    window.addEventListener('netra:session-revision-changed', synchronizeRevision);
+    return () => window.removeEventListener('netra:session-revision-changed', synchronizeRevision);
+  }, []);
 
   // Keep ref in sync with selectors on every render
   const highestStep = useSelector((s: RootState) => s.analysis.highestStep);
@@ -243,6 +268,8 @@ export function useSessionManager() {
   const liveMarketContext = useSelector((s: RootState) => s.analysis.liveMarketContext);
   const h1Hypothesis = useSelector((s: RootState) => s.analysis.h1Hypothesis);
   const h1Proposal = useSelector((s: RootState) => s.analysis.h1Proposal);
+  const regimeAnalysis = useSelector((s: RootState) => s.analysis.regimeAnalysis);
+  const regimeProposal = useSelector((s: RootState) => s.analysis.regimeProposal);
   const sysData = useSelector((s: RootState) => s.model.sysData);
 
   analysisRef.current = {
@@ -250,14 +277,15 @@ export function useSessionManager() {
     finalCommand, netraOutput, selectedNetraState, sysRecommendation, weaponPrediction,
     selectedWeaponId, stepTimestamps, tradeName, activeSessionId,
     assetName: session?.assetName || '', imageDescription, auditData, stateTimeline, liveMarketContext, h1Hypothesis, h1Proposal,
+    regimeAnalysis, regimeProposal,
   };
 
   const resetTerminalState = useCallback(() => {
     dispatch(setHighestStep(1));
     dispatch(setCommandLocked(false));
     dispatch(setWeaponLocked(false));
-    dispatch(setSelections({ preSessionContext: {}, htfStructure: {}, marketPulse: {}, liquidityContext: {} }));
-    dispatch(setNotes({ preSessionContext: '', htfStructure: '', marketPulse: '', liquidityContext: '' }));
+    dispatch(setSelections({ preSessionContext: {}, htfStructure: {}, marketRegime: {}, marketPulse: {}, liquidityContext: {}, executionObservations: {} }));
+    dispatch(setNotes({ preSessionContext: '', htfStructure: '', marketRegime: '', marketPulse: '', liquidityContext: '' }));
     dispatch(setInterSelections({ pattern: '', friction: '', sweep: '', response: '', reversion: '', flip: '' }));
     dispatch(setStrikeSelections({ impulseQuality: '', continuationZone: '', pullbackDepth: '', pullbackQuality: '', zoneReaction: '', continuationTrigger: '', compressionQuality: '', breakoutEnergy: '', postBreakoutBehaviour: '', boundaryBreakQuality: '', acceptanceQuality: '', entryPattern: '' }));
     dispatch(setSaturationSelections({}));
@@ -283,19 +311,13 @@ export function useSessionManager() {
     dispatch(setLiveMarketContext({}));
     dispatch(setH1Hypothesis(null));
     dispatch(setH1Proposal(null));
+    dispatch(setRegimeAnalysis(null));
+    dispatch(setRegimeProposal(null));
   }, [dispatch]);
 
-  const buildSessionMeta = useCallback((log: TradeLog, parentId: string | null = null, forkPoint: number | string | null = null): SessionMeta => ({
+  const buildSessionMeta = useCallback((log: TradeLog): SessionMeta => ({
     id: String(log.id),
     name: log.name || String(log.id),
-    parentId: (log as any).branch?.parent_session_id ?? parentId,
-    forkPoint: (log as any).branch?.fork?.record_key ?? forkPoint,
-    rootId: (log as any).branch?.root_session_id ?? String(log.id),
-    fork: (log as any).branch?.fork ? {
-      recordKey: (log as any).branch.fork.record_key,
-      label: (log as any).branch.fork.label,
-      createdAt: (log as any).branch.fork.created_at,
-    } : null,
     weapon: log.session_state?.selectedWeaponId || log.weapon || null,
     command: (log.session_state?.finalCommand as SessionMeta['command']) ?? null,
     status: 'active',
@@ -313,12 +335,12 @@ export function useSessionManager() {
 
       const r = resolveLogState(log);
       dispatch(setHighestStep(r.highestStep));
-      dispatch(setSelections({ preSessionContext: r.preSessionContext, htfStructure: r.htfStructure, marketPulse: r.marketPulse, liquidityContext: r.liquidityCtx }));
-      dispatch(setNotes({ preSessionContext: r.note2, htfStructure: r.note3, marketPulse: r.note4mp, liquidityContext: r.note4lq, command: r.noteCommand }));
+      dispatch(setSelections({ preSessionContext: r.preSessionContext, htfStructure: r.htfStructure, marketRegime: r.marketRegime, marketPulse: r.marketPulse, liquidityContext: r.liquidityCtx, executionObservations: r.executionObservations }));
+      dispatch(setNotes({ preSessionContext: r.note2, htfStructure: r.note3, marketRegime: r.noteRegime, marketPulse: r.note4mp, liquidityContext: r.note4lq, command: r.noteCommand }));
       dispatch(setStrikeSelections(r.strikeSel as Parameters<typeof setStrikeSelections>[0]));
       dispatch(setInterSelections(r.interSel   as Parameters<typeof setInterSelections>[0]));
       dispatch(setSaturationSelections(r.saturationSel));
-      dispatch(setWaitSelections(r.waitSel));
+      dispatch(setWaitSelections(r.waitSel as WaitSelections));
       dispatch(setRecognitionCheckpoints(r.recognitionCheckpoints));
       dispatch(setFinalCommand(r.finalCmd));
       dispatch(setCommandLocked(r.h2Confirmed));
@@ -335,9 +357,11 @@ export function useSessionManager() {
       dispatch(setStateTimeline(r.stateTimeline));
       dispatch(setH1Hypothesis(r.h1Hypothesis));
       dispatch(setH1Proposal(r.h1Proposal));
+      dispatch(setRegimeAnalysis(r.regimeAnalysis));
+      dispatch(setRegimeProposal(r.regimeProposal));
       dispatch(setSession({ ...(session || {}), userName: session?.userName || 'User', assetName: r.assetName, tradeName: log.name || '' }));
       dispatch(setActiveSessionId(log.id));
-      saveState('activeSessionId', log.id);
+      saveUserState(session?.userName || 'User', 'activeSessionId', log.id);
       dispatch(setActiveView('terminal'));
       dispatch(setActiveEditLog(log));
       const firstTrade = firstTradeCard(log);
@@ -346,7 +370,7 @@ export function useSessionManager() {
       dispatch(setPrepStep(2));
       dispatch(setActiveRegistryId(id));
       showToast(`Switched: ${log.name || id}`);
-      navigate('/mission/pinaka');
+      navigate('/products/pinaka');
     } catch {
       showToast('Failed to load session', 'error');
     } finally {
@@ -358,6 +382,7 @@ export function useSessionManager() {
     dispatch(setIsLoggingIn(true));
     fetch(`${API_BASE}/api/login`, {
       method: 'POST',
+      credentials: 'include',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ username: sessionInput.userName, password: sessionInput.password }),
     })
@@ -373,7 +398,7 @@ export function useSessionManager() {
         allowed_models: string[];
         allowed_pages: string[];
         allowed_teams?: string[];
-        access_token: string;
+        access_token?: string;
       }) => {
         const sessObj = {
           userName: data.user,
@@ -389,12 +414,12 @@ export function useSessionManager() {
           allowedPages: data.allowed_pages,
           allowedTeams: data.allowed_teams || [],
         };
-        localStorage.setItem('netra_token', data.access_token);
+        if (data.access_token) setAccessToken(data.access_token);
         localStorage.setItem('netra_session', JSON.stringify(sessObj));
         dispatch(setSession(sessObj));
         dispatch(setPrepStep(1));
         const requestedPath = window.location.pathname;
-        navigate(requestedPath === '/' || requestedPath === '/login' ? '/home' : requestedPath, { replace: true });
+        window.location.replace(requestedPath === '/' || requestedPath === '/login' ? '/home' : requestedPath);
       })
       .catch((err: Error) => showToast(err.message, 'error'))
       .finally(() => dispatch(setIsLoggingIn(false)));
@@ -402,32 +427,34 @@ export function useSessionManager() {
 
   const initializeMission = useCallback(() => {
     if (initializationInFlightRef.current) return;
-    if (!sessionInput.tradeName || !sessionInput.assetName) {
-      showToast('Trade Info Required', 'error');
+    const sessionName = sessionInput.tradeName.trim();
+    const assetTicker = sessionInput.assetName.trim();
+    if (!sessionName || !assetTicker) {
+      showToast('Enter an asset ticker and session name', 'error');
       return;
     }
     initializationInFlightRef.current = true;
     setIsInitializingMission(true);
     resetTerminalState();
     const payload = {
-      model_id: currentModel,
+      model_id: 'pinaka',
       username: session?.userName || 'Unknown',
-      preSessionContext: '-', htfStructure: '-', marketPulse: '-', liquidityContext: '-',
+      preSessionContext: '-', htfStructure: '-', marketRegime: '-', marketPulse: '-', liquidityContext: '-',
       weapon: 'INITIALIZING',
-      protocol: sessionInput.modelName === 'trishul' ? 'TRISHUL' : 'PINAKA',
-      trade_name: sessionInput.tradeName,
-      asset_ticker: sessionInput.assetName,
+      protocol: 'PINAKA',
+      trade_name: sessionName,
+      asset_ticker: assetTicker,
       asset_class: sessionInput.assetClass || 'Index',
       session_state: {
         highestStep: 1,
-        selections: { preSessionContext: {}, htfStructure: {}, marketPulse: {}, liquidityContext: {} },
-        notes: { preSessionContext: '', htfStructure: '', marketPulse: '', liquidityContext: '' },
+        selections: { preSessionContext: {}, htfStructure: {}, marketRegime: {}, marketPulse: {}, liquidityContext: {}, executionObservations: {} },
+        notes: { preSessionContext: '', htfStructure: '', marketRegime: '', marketPulse: '', liquidityContext: '' },
         interSelections: { pattern: '', friction: '', sweep: '', response: '', reversion: '', flip: '' },
         strikeSelections: { impulseQuality: '', continuationZone: '', pullbackDepth: '', pullbackQuality: '', zoneReaction: '', continuationTrigger: '', compressionQuality: '', breakoutEnergy: '', postBreakoutBehaviour: '', boundaryBreakQuality: '', acceptanceQuality: '', entryPattern: '' },
         finalCommand: null, netraOutput: null, sysRecommendation: null,
         selectedNetraState: null,
         selectedWeaponId: null, stepTimestamps: {},
-        tradeName: sessionInput.tradeName, assetName: sessionInput.assetName,
+        tradeName: sessionName, assetName: assetTicker,
         assetClass: sessionInput.assetClass || 'Index',
       },
     };
@@ -441,34 +468,35 @@ export function useSessionManager() {
         rememberServerRevision(data, revisionSessionIdRef, stateRevisionRef);
         dispatch(setActiveSessionId(data.id));
         dispatch(setTradeName(data.name));
-        dispatch(setSession({ ...session!, assetName: sessionInput.assetName, tradeName: sessionInput.tradeName }));
+        dispatch(setSession({ ...session!, assetName: assetTicker, tradeName: sessionName }));
         dispatch(setIsLoggerOpen(true));
         dispatch(setAiPaneOpen(false));
-        dispatch(setSessionInput({ ...sessionInput, assetName: '', tradeName: '', assetClass: 'Index' }));
+        dispatch(setSessionInput({ ...sessionInput, assetName: '', tradeName: '', assetClass: 'Index', modelName: 'pinaka' }));
+        dispatch(setCurrentModel('pinaka'));
         dispatch(setPrepStep(2));
-        dispatch(setActiveView(sessionInput.modelName === 'trishul' ? 'trishul' : 'terminal'));
-        dispatch(registerSession(buildSessionMeta(data, null, null)));
+        dispatch(setActiveView('terminal'));
+        dispatch(registerSession(buildSessionMeta(data)));
         dispatch(setActiveRegistryId(String(data.id)));
-        showToast('Mission Initialized');
-        navigate(sessionInput.modelName === 'trishul' ? '/mission/trishul' : '/mission/pinaka');
+        showToast('Pinaka session created');
+        navigate('/products/pinaka');
       })
       .catch((err: Error) => showToast(`Persistence Failure: ${err.message}`, 'error'))
       .finally(() => {
         initializationInFlightRef.current = false;
         setIsInitializingMission(false);
       });
-  }, [dispatch, getAuthHeaders, sessionInput, session, currentModel, resetTerminalState, navigate, showToast, buildSessionMeta]);
+  }, [dispatch, getAuthHeaders, sessionInput, session, resetTerminalState, navigate, showToast, buildSessionMeta]);
 
   const resumeSession = useCallback((log: TradeLog) => {
     rememberServerRevision(log, revisionSessionIdRef, stateRevisionRef);
     const r = resolveLogState(log);
     dispatch(setHighestStep(r.highestStep));
-    dispatch(setSelections({ preSessionContext: r.preSessionContext, htfStructure: r.htfStructure, marketPulse: r.marketPulse, liquidityContext: r.liquidityCtx }));
-    dispatch(setNotes({ preSessionContext: r.note2, htfStructure: r.note3, marketPulse: r.note4mp, liquidityContext: r.note4lq, command: r.noteCommand }));
+    dispatch(setSelections({ preSessionContext: r.preSessionContext, htfStructure: r.htfStructure, marketRegime: r.marketRegime, marketPulse: r.marketPulse, liquidityContext: r.liquidityCtx, executionObservations: r.executionObservations }));
+    dispatch(setNotes({ preSessionContext: r.note2, htfStructure: r.note3, marketRegime: r.noteRegime, marketPulse: r.note4mp, liquidityContext: r.note4lq, command: r.noteCommand }));
     dispatch(setStrikeSelections(r.strikeSel as Parameters<typeof setStrikeSelections>[0]));
     dispatch(setInterSelections(r.interSel   as Parameters<typeof setInterSelections>[0]));
     dispatch(setSaturationSelections(r.saturationSel));
-    dispatch(setWaitSelections(r.waitSel));
+    dispatch(setWaitSelections(r.waitSel as WaitSelections));
     dispatch(setRecognitionCheckpoints(r.recognitionCheckpoints));
     dispatch(setFinalCommand(r.finalCmd));
     dispatch(setCommandLocked(r.h2Confirmed));
@@ -485,337 +513,23 @@ export function useSessionManager() {
     dispatch(setStateTimeline(r.stateTimeline));
     dispatch(setH1Hypothesis(r.h1Hypothesis));
     dispatch(setH1Proposal(r.h1Proposal));
+    dispatch(setRegimeAnalysis(r.regimeAnalysis));
+    dispatch(setRegimeProposal(r.regimeProposal));
     if (window.innerWidth < 1024) dispatch(setIsLoggerOpen(false));
     dispatch(setSession({ ...(session || {}), userName: session?.userName || 'User', assetName: r.assetName, tradeName: log.name || '' }));
     dispatch(setActiveSessionId(log.id));
-    saveState('activeSessionId', log.id);
+    saveUserState(session?.userName || 'User', 'activeSessionId', log.id);
     dispatch(setActiveView('terminal'));
     dispatch(setActiveEditLog(log));
     const firstTrade = firstTradeCard(log);
     dispatch(setEditFormData({ entry_price: firstTrade?.entry_price, stop_loss: firstTrade?.stop_loss, exit_price: firstTrade?.exit_price, outcome: firstTrade?.outcome, trade_name: log.name }));
     dispatch(setIsLoggerOpen(true));
     dispatch(setPrepStep(2));
-    dispatch(registerSession(buildSessionMeta(log, null, null)));
+    dispatch(registerSession(buildSessionMeta(log)));
     dispatch(setActiveRegistryId(String(log.id)));
     showToast(`Resumed: ${log.name || log.id}`);
-    navigate('/mission/pinaka');
+    navigate('/products/pinaka');
   }, [dispatch, session, navigate, showToast, buildSessionMeta]);
-
-  const forkSession = useCallback((log: TradeLog, newName: string): Promise<boolean> => {
-    const r = resolveLogState(log);
-    const finalName = newName || buildForkName(log.name, 'Manual Branch');
-    const payload = {
-      model_id: log.model_id || currentModel,
-      username: session?.userName || 'Unknown',
-      weapon: log.weapon || 'FORKED',
-      protocol: 'PINAKA',
-      trade_name: finalName,
-      asset_ticker: r.assetName,
-      branch: {
-        parent_session_id: String(log.id),
-        root_session_id: (log as any).branch?.root_session_id || String(log.id),
-        fork: { record_key: 'manual_branch', label: 'Manual branch', created_at: new Date().toISOString() },
-      },
-    };
-    return fetch(`${API_BASE}/api/logs`, {
-      method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(payload),
-    })
-      .then((res) => { if (!res.ok) throw new Error('Failed to fork session'); return res.json(); })
-      .then((data: TradeLog) => {
-        rememberServerRevision(data, revisionSessionIdRef, stateRevisionRef);
-        dispatch(setHighestStep(r.highestStep));
-        dispatch(setSelections({ preSessionContext: r.preSessionContext, htfStructure: r.htfStructure, marketPulse: r.marketPulse, liquidityContext: r.liquidityCtx }));
-        dispatch(setNotes({ preSessionContext: r.note2, htfStructure: r.note3, marketPulse: r.note4mp, liquidityContext: r.note4lq, command: r.noteCommand }));
-        dispatch(setStrikeSelections(r.strikeSel as Parameters<typeof setStrikeSelections>[0]));
-        dispatch(setInterSelections(r.interSel   as Parameters<typeof setInterSelections>[0]));
-        dispatch(setSaturationSelections(r.saturationSel));
-        dispatch(setWaitSelections(r.waitSel));
-        dispatch(setRecognitionCheckpoints(r.recognitionCheckpoints));
-        dispatch(setFinalCommand(r.finalCmd));
-        dispatch(setCommandLocked(r.h2Confirmed));
-        dispatch(setNetraOutput(r.netraOut as Parameters<typeof setNetraOutput>[0] | null));
-        dispatch(setSelectedNetraState(r.selectedNetraState));
-        dispatch(setSysRecommendation(r.sysRec));
-        dispatch(setWeaponPrediction(r.wpPred as Parameters<typeof setWeaponPrediction>[0] | null));
-        dispatch(setSelectedWeaponId(r.weaponId));
-        dispatch(setWeaponLocked(Boolean(r.weaponId)));
-        dispatch(setStepTimestamps(r.stepTimestamps));
-        if (r.imgDesc) dispatch(setImageDescription(r.imgDesc));
-        if (r.audit)   dispatch(setAuditData(r.audit as Parameters<typeof setAuditData>[0]));
-        dispatch(setStateTimeline(r.stateTimeline));
-        dispatch(setH1Hypothesis(r.h1Hypothesis));
-        dispatch(setH1Proposal(r.h1Proposal));
-        dispatch(setTradeName(data.name));
-        dispatch(setActiveSessionId(data.id));
-        saveState('activeSessionId', data.id);
-        dispatch(setSession({ ...(session || {}), userName: session?.userName || 'User', assetName: r.assetName, tradeName: data.name }));
-        dispatch(setActiveView('terminal'));
-        dispatch(setActiveEditLog(data));
-        const firstTrade = firstTradeCard(log);
-        dispatch(setEditFormData({ entry_price: firstTrade?.entry_price, stop_loss: firstTrade?.stop_loss, trade_name: data.name }));
-        dispatch(setIsLoggerOpen(true));
-        dispatch(setPrepStep(2));
-        dispatch(registerSession(buildSessionMeta(log, null, null)));
-        dispatch(registerSession(buildSessionMeta(data, String(log.id), null)));
-        dispatch(setActiveRegistryId(String(data.id)));
-        showToast(`Forked: ${data.name}`);
-        navigate('/mission/pinaka');
-        return true;
-      })
-      .catch((err: Error) => {
-        showToast(`Fork Failure: ${err.message}`, 'error');
-        return false;
-      });
-  }, [dispatch, session, currentModel, navigate, showToast, getAuthHeaders, buildSessionMeta]);
-
-  const forkCurrentSession = useCallback((phaseNum: number, newName: string, forkOverride?: { recordKey: string; label: string; clearSelectionKeys?: string[] }): Promise<boolean> => {
-    const snap = analysisRef.current;
-    if (!snap.activeSessionId) return Promise.resolve(false);
-    
-    const defaultName = buildForkName(snap.tradeName, forkOverride?.label || `Phase ${phaseNum}`);
-    const finalName = newName || defaultName;
-    
-    const payload = {
-      model_id: currentModel,
-      username: session?.userName || 'Unknown',
-      preSessionContext: snap.selections.preSessionContext ? 'FILLED' : '-',
-      htfStructure: snap.selections.htfStructure ? 'FILLED' : '-',
-      marketPulse: snap.selections.marketPulse ? 'FILLED' : '-',
-      liquidityContext: snap.selections.liquidityContext ? 'FILLED' : '-',
-      weapon: snap.selectedWeaponId || 'FORKED',
-      protocol: 'PINAKA',
-      trade_name: finalName,
-      asset_ticker: snap.assetName || '',
-      branch: {
-        parent_session_id: String(snap.activeSessionId),
-        root_session_id: (activeEditLog as any)?.branch?.root_session_id || String(snap.activeSessionId),
-        fork: {
-          record_key: forkOverride?.recordKey || ({ 1: 'pre_session_context', 2: 'htf_structure', 3: 'auction_state_events', 4: 'command_dimensions', 5: 'state_dimensions', 6: 'trade_execution' } as Record<number, string>)[phaseNum] || 'market_snapshot',
-          label: forkOverride?.label || `Fork at ${({ 1: 'Super HTF Structure', 2: 'HTF Structure', 3: 'Auction State Events', 4: 'Command Dimensions', 5: 'State Dimensions', 6: 'Trade Execution' } as Record<number, string>)[phaseNum] || 'Market Snapshot'}`,
-          clear_selection_keys: forkOverride?.clearSelectionKeys || [],
-          created_at: new Date().toISOString(),
-        },
-      },
-      session_state: {
-        highestStep: phaseNum,
-        selections: snap.selections,
-        notes: snap.notes,
-        interSelections: snap.interSelections,
-        strikeSelections: snap.strikeSelections,
-        finalCommand: snap.finalCommand,
-        netraOutput: snap.netraOutput,
-        sysRecommendation: snap.sysRecommendation,
-        selectedNetraState: snap.selectedNetraState,
-        recognitionCheckpoints: snap.recognitionCheckpoints,
-        hypothesisH1: snap.h1Hypothesis,
-        hypothesisH1Proposal: snap.h1Proposal,
-        selectedWeaponId: snap.selectedWeaponId,
-        stepTimestamps: snap.stepTimestamps,
-        tradeName: `${snap.tradeName || 'FORKED'}_P${phaseNum}_FORK`,
-        assetName: snap.assetName,
-      },
-    };
-
-    return fetch(`${API_BASE}/api/logs`, {
-      method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(payload),
-    })
-      .then((res) => { if (!res.ok) throw new Error('Failed to fork session'); return res.json(); })
-      .then((data: TradeLog) => {
-        rememberServerRevision(data, revisionSessionIdRef, stateRevisionRef);
-        dispatch(setHighestStep(phaseNum));
-        dispatch(setSelections(snap.selections));
-        dispatch(setNotes(snap.notes));
-        dispatch(setInterSelections(snap.interSelections));
-        dispatch(setStrikeSelections(snap.strikeSelections));
-        dispatch(setSaturationSelections(snap.saturationSelections));
-        dispatch(setWaitSelections(snap.waitSelections));
-        dispatch(setRecognitionCheckpoints(snap.recognitionCheckpoints));
-        dispatch(setH1Hypothesis(snap.h1Hypothesis));
-        dispatch(setH1Proposal(snap.h1Proposal));
-        dispatch(setFinalCommand(snap.finalCommand));
-        dispatch(setNetraOutput(snap.netraOutput));
-        dispatch(setSelectedNetraState(snap.selectedNetraState));
-        dispatch(setSysRecommendation(snap.sysRecommendation));
-        dispatch(setWeaponPrediction(snap.weaponPrediction));
-        dispatch(setSelectedWeaponId(snap.selectedWeaponId));
-        dispatch(setWeaponLocked(Boolean(snap.selectedWeaponId)));
-        if (snap.imageDescription) dispatch(setImageDescription(snap.imageDescription));
-        if (snap.auditData) dispatch(setAuditData(snap.auditData));
-        dispatch(setStepTimestamps(snap.stepTimestamps));
-        dispatch(setTradeName(data.name));
-        dispatch(setActiveSessionId(data.id));
-        saveState('activeSessionId', data.id);
-        dispatch(setSession({ ...(session || {}), userName: session?.userName || 'User', assetName: payload.asset_ticker, tradeName: data.name }));
-        dispatch(setActiveView('terminal'));
-        dispatch(setActiveEditLog(data));
-        dispatch(setEditFormData({ ...data.phase2, ...data.phase3, ...data.phase4, trade_name: data.name }));
-
-        // Clear the data for the forked phase so the user starts it fresh
-        const ts = { ...snap.stepTimestamps };
-        const forkKey = forkOverride?.recordKey;
-        const emptyWait: WaitSelections = {
-          waitingFor: '', referenceLocation: '', requiredResolution: '', developmentStage: '',
-          institutionalSignature: '', validityHorizon: '', resolutionStatus: 'OPEN',
-          waitNote: '', resolutionEvent: '', resolutionNote: '', openedAt: '', resolvedAt: '',
-        };
-        const clearExecutionPath = () => {
-          dispatch(setFinalCommand(null));
-          dispatch(setNetraOutput(null));
-          dispatch(setSelectedNetraState(null));
-          dispatch(setSysRecommendation(null));
-          dispatch(setRecognitionCheckpoints([]));
-          dispatch(setWaitSelections(emptyWait));
-          dispatch(setCommandLocked(false));
-          dispatch(setInterSelections({ pattern: '', friction: '', sweep: '', response: '', reversion: '', flip: '' }));
-          dispatch(setStrikeSelections({ impulseQuality: '', continuationZone: '', pullbackDepth: '', pullbackQuality: '', zoneReaction: '', continuationTrigger: '', compressionQuality: '', breakoutEnergy: '', postBreakoutBehaviour: '', boundaryBreakQuality: '', acceptanceQuality: '', entryPattern: '' }));
-          dispatch(setSaturationSelections({}));
-          dispatch(setWeaponPrediction(null));
-          dispatch(setSelectedWeaponId(null));
-          dispatch(setWeaponLocked(false));
-          dispatch(setAuditData(null));
-        };
-
-        if (forkKey === 'hypothesis_h1') {
-          dispatch(setSelections({ ...snap.selections, marketPulse: {}, liquidityContext: {} }));
-          dispatch(setNotes({ ...snap.notes, marketPulse: '', liquidityContext: '', command: '' }));
-          dispatch(setH1Hypothesis(null));
-          dispatch(setH1Proposal(null));
-          clearExecutionPath();
-          for (const key of ['hypothesisH1', 'marketPulse', 'liquidityContext', 'evaluation', 'command', 'matrix', 'armory', 'control']) delete ts[key];
-        } else if (forkKey === 'hypothesis_h2') {
-          dispatch(setNotes({ ...snap.notes, command: '' }));
-          clearExecutionPath();
-          for (const key of ['hypothesisH2', 'evaluation', 'command', 'matrix', 'armory', 'control']) delete ts[key];
-        } else if (phaseNum === 1) {
-          dispatch(setSelections({ ...snap.selections, preSessionContext: {} }));
-          dispatch(setNotes({ ...snap.notes, preSessionContext: '' }));
-          delete ts.preSessionContext;
-        } else if (phaseNum === 2) {
-          const htfEventsFork = forkOverride?.recordKey === 'htf_events';
-          const inheritedHtf = htfEventsFork
-            ? Object.fromEntries(Object.entries(snap.selections.htfStructure || {}).filter(([key]) => !forkOverride?.clearSelectionKeys?.includes(key)))
-            : {};
-          dispatch(setSelections({ ...snap.selections, htfStructure: inheritedHtf, marketPulse: {}, liquidityContext: {} }));
-          if (!htfEventsFork) dispatch(setNotes({ ...snap.notes, htfStructure: '' }));
-          dispatch(setNotes({ ...snap.notes, marketPulse: '', liquidityContext: '', ...(htfEventsFork ? {} : { htfStructure: '' }) }));
-          dispatch(setFinalCommand(null));
-          dispatch(setNetraOutput(null));
-          dispatch(setSelectedNetraState(null));
-          dispatch(setSysRecommendation(null));
-          dispatch(setCommandLocked(false));
-          dispatch(setInterSelections({ pattern: '', friction: '', sweep: '', response: '', reversion: '', flip: '' }));
-          dispatch(setStrikeSelections({ impulseQuality: '', continuationZone: '', pullbackDepth: '', pullbackQuality: '', zoneReaction: '', continuationTrigger: '', compressionQuality: '', breakoutEnergy: '', postBreakoutBehaviour: '', boundaryBreakQuality: '', acceptanceQuality: '', entryPattern: '' }));
-          dispatch(setSelectedWeaponId(null));
-          dispatch(setWeaponLocked(false));
-          dispatch(setH1Hypothesis(null));
-          dispatch(setH1Proposal(null));
-          delete ts.hypothesisH1;
-          delete ts.htfStructure;
-          delete ts.marketPulse;
-          delete ts.liquidityContext;
-        } else if (phaseNum === 3) {
-          const marketForkKey = forkOverride?.recordKey;
-          const marketComponents = sysData?.marketPulse?.dimensions || [];
-          const forkIndex = marketComponents.findIndex(component => component.recordKey === marketForkKey);
-          const upstreamComponents = forkIndex >= 0 ? marketComponents.slice(0, forkIndex) : [];
-          const configuredKeys = (target: 'marketPulse' | 'liquidityContext') => new Set(
-            upstreamComponents
-              .filter(component => (component.selectionTarget === 'liquidityContext' ? 'liquidityContext' : 'marketPulse') === target)
-              .flatMap(component => [
-                ...(component.selectionIdKey ? [component.selectionIdKey] : []),
-                ...(component.selectionValueKey ? [component.selectionValueKey] : []),
-                ...(component.dimensions || []).flatMap(dimension => [dimension.id, ...(dimension.selectionAliases || [])]),
-              ]),
-          );
-          const inheritedMarketKeys = configuredKeys('marketPulse');
-          const inheritedLiquidityKeys = configuredKeys('liquidityContext');
-          const inheritedMarketPulse = Object.fromEntries(
-            Object.entries(snap.selections.marketPulse || {}).filter(([key]) => inheritedMarketKeys.has(key)),
-          );
-          const inheritedLiquidity = Object.fromEntries(
-            Object.entries(snap.selections.liquidityContext || {}).filter(([key]) => inheritedLiquidityKeys.has(key)),
-          );
-          dispatch(setSelections({
-            ...snap.selections,
-            marketPulse: inheritedMarketPulse,
-            liquidityContext: inheritedLiquidity,
-          }));
-          dispatch(setNotes({
-            ...snap.notes,
-            marketPulse: Object.keys(inheritedMarketPulse).length ? snap.notes.marketPulse : '',
-            liquidityContext: Object.keys(inheritedLiquidity).length ? snap.notes.liquidityContext : '',
-          }));
-          dispatch(setFinalCommand(null));
-          dispatch(setNetraOutput(null));
-          dispatch(setSelectedNetraState(null));
-          dispatch(setSysRecommendation(null));
-          dispatch(setCommandLocked(false));
-          dispatch(setInterSelections({ pattern: '', friction: '', sweep: '', response: '', reversion: '', flip: '' }));
-          dispatch(setStrikeSelections({ impulseQuality: '', continuationZone: '', pullbackDepth: '', pullbackQuality: '', zoneReaction: '', continuationTrigger: '', compressionQuality: '', breakoutEnergy: '', postBreakoutBehaviour: '', boundaryBreakQuality: '', acceptanceQuality: '', entryPattern: '' }));
-          dispatch(setSaturationSelections({}));
-          dispatch(setSelectedWeaponId(null));
-          dispatch(setWeaponLocked(false));
-          delete ts.marketPulse;
-          delete ts.liquidityContext;
-        } else if (phaseNum === 4) {
-          const eventKeys = new Set(forkOverride?.clearSelectionKeys || []);
-          const retainUpstreamDimensions = forkOverride?.recordKey === 'state_events';
-          const inheritBeforeEvents = <T extends Record<string, string | undefined>>(values: T): T => (
-            retainUpstreamDimensions
-              ? Object.fromEntries(Object.entries(values).filter(([key]) => !eventKeys.has(key))) as T
-              : {} as T
-          );
-          // Command and Pinaka State are upstream of both matrix fork points.
-          // Only the matrix record and everything below it diverge.
-          dispatch(setSysRecommendation(null));
-          dispatch(setCommandLocked(false));
-          dispatch(setInterSelections(inheritBeforeEvents(snap.interSelections)));
-          dispatch(setStrikeSelections(inheritBeforeEvents(snap.strikeSelections)));
-          dispatch(setSaturationSelections(inheritBeforeEvents(snap.saturationSelections)));
-          dispatch(setSelectedWeaponId(null));
-          dispatch(setWeaponPrediction(null));
-          dispatch(setWeaponLocked(false));
-          delete ts.command;
-          delete ts.evaluation;
-          delete ts.matrix;
-          delete ts.armory;
-          delete ts.control;
-        } else if (phaseNum === 5) {
-          dispatch(setSelectedWeaponId(null));
-          dispatch(setWeaponLocked(false));
-          dispatch(setNotes({ ...snap.notes, weapon_thought: '' }));
-          delete ts.armory;
-        } else if (phaseNum === 6) {
-          dispatch(setEditFormData({}));
-          delete ts.control;
-        }
-        dispatch(setStepTimestamps(ts));
-
-        // Register parent + forked child in session tree
-        const parentMeta: SessionMeta = {
-          id: String(snap.activeSessionId),
-          name: snap.tradeName || String(snap.activeSessionId),
-          parentId: null, forkPoint: null,
-          weapon: snap.selectedWeaponId, command: snap.finalCommand as SessionMeta['command'],
-          status: 'open', pnl: null, timestamp: new Date().toISOString(),
-        };
-        dispatch(registerSession(parentMeta));
-        dispatch(registerSession(buildSessionMeta(data, String(snap.activeSessionId), phaseNum)));
-        dispatch(setActiveRegistryId(String(data.id)));
-
-        showToast(`Forked at Phase ${phaseNum}: ${data.name}`);
-        navigate('/mission/pinaka');
-        return true;
-      })
-      .catch((err: Error) => {
-        showToast(`Fork Failure: ${err.message}`, 'error');
-        return false;
-      });
-  }, [dispatch, session, currentModel, navigate, showToast, getAuthHeaders, buildSessionMeta, activeEditLog]);
 
   const saveSession = useCallback(async (options: SaveSessionOptions = {}): Promise<boolean> => {
     const snap = analysisRef.current;
@@ -831,11 +545,25 @@ export function useSessionManager() {
         const raw = localStorage.getItem(tradeCardsStorageKey(sessionId));
         if (!raw) return null;
         const cards = JSON.parse(raw) as Array<Record<string, unknown>>;
-        const active = cards.filter(c => c.entry);
+        const active = cards.filter(c => (
+          c.draftSavedAt || c.dbId || c.entry || c.notes || c.assetSuffix ||
+          (Array.isArray(c.addEntries) && c.addEntries.length > 0) ||
+          (Array.isArray(c.partialExits) && c.partialExits.length > 0)
+        ));
         if (!active.length) return null;
         return active.map((c, i) => ({
           trade_index:           i + 1,
+          client_position_id:    c.id,
+          position_id:           c.positionId || null,
+          position_revision:     c.positionRevision || null,
+          entry_locked:          c.entryLocked || false,
+	          trade_sequence:        Number.isInteger(c.sequence) ? c.sequence : i,
+	          trade_reference:       `${String(c.date || new Date().toISOString().slice(0, 10))} · T${Number.isInteger(c.sequence) ? c.sequence : i}`,
+	          draft_saved_at:        c.draftSavedAt || null,
+	          committed_at:          c.committedAt || null,
+	          terminal_trade_id:     c.dbId || null,
 	          asset:                 [snap.assetName, c.assetSuffix].filter(Boolean).join(' ') || null,
+              asset_class:           String(c.assetClass || 'Index'),
 	          direction:             c.side,
 	          execution_mode:         c.executionMode || 'LIVE',
 	          instrument_kind:        c.instrumentKind || 'CONTRACT',
@@ -876,7 +604,15 @@ export function useSessionManager() {
     const phase_9 = phase9
       ? Object.fromEntries(phase9.map((trade, index) => [
           `trade_${trade.trade_index || index + 1}`,
-          buildPhase9TradeBlock({
+          {
+          identity: {
+            sequence: trade.trade_sequence,
+            reference: trade.trade_reference,
+            draft_saved_at: trade.draft_saved_at,
+            committed_at: trade.committed_at,
+            terminal_trade_id: trade.terminal_trade_id,
+          },
+          ...buildPhase9TradeBlock({
             weaponId: snap.selectedWeaponId || undefined,
             selectedDimensions: snap.finalCommand === 'STRIKE' ? snap.strikeSelections : snap.interSelections,
             mode: String(trade.execution_mode || 'LIVE'),
@@ -913,6 +649,7 @@ export function useSessionManager() {
             },
             notes: { user: trade.note },
           }),
+          },
         ]))
       : null;
 
@@ -921,7 +658,8 @@ export function useSessionManager() {
     const clearPreSession = clearAfter === 'pre_session';
     const clearHtf = clearAfter === 'pre_session';
     const clearHypothesis = clearAfter === 'pre_session' || clearAfter === 'htf';
-    const clearMarketPulse = clearHtf || clearAfter === 'htf';
+    const clearRegime = clearHypothesis || clearAfter === 'regime';
+    const clearMarketPulse = clearRegime;
     const clearDecisionPath = clearMarketPulse || clearAfter === 'market_pulse';
     const clearPinakaState = clearDecisionPath || clearAfter === 'decision_path';
     const clearCommand = clearPinakaState || clearAfter === 'pinaka_state';
@@ -939,6 +677,7 @@ export function useSessionManager() {
     };
     const marketPulse = snap.selections.marketPulse || {};
     const liquidity = snap.selections.liquidityContext || {};
+    const marketRegime = snap.selections.marketRegime || {};
     const htf = snap.selections.htfStructure || {};
     const htfDimensions = (sysData?.hypothesisH1?.dimensions || [])
       .filter(component => component.selectionTarget !== 'preSessionContext')
@@ -996,13 +735,18 @@ export function useSessionManager() {
     );
     const compactWaits = compactLatestWaitCheckpoint(persistedCheckpoints);
     const correlatedContext = options.liveMarketContext ?? snap.liveMarketContext;
+    const observationCanvas = snap.selections.executionObservations || {};
     const marketSnapshot: Record<string, unknown> = {
       correlated_market_context: correlatedContext && Object.keys(correlatedContext).length
         ? { ...correlatedContext, updated_at: new Date().toISOString() }
         : null,
+      operator_observation_canvas: Object.keys(observationCanvas).length
+        ? { ...observationCanvas, updated_at: new Date().toISOString() }
+        : null,
       pre_session_context: record(snap.selections.preSessionContext, snap.notes.preSessionContext),
       htf_structure: record(htfStructureDimensions, snap.notes.htfStructure),
       htf_events: record(htfEventDimensions, snap.notes.htfStructure),
+      market_regime: record(marketRegime, snap.notes.marketRegime || ''),
       hypothesis_h1: !clearHypothesis && snap.h1Hypothesis?.status === 'CONFIRMED' ? {
         hypothesis_id: snap.h1Hypothesis.hypothesis_id,
         status: snap.h1Hypothesis.status,
@@ -1041,6 +785,12 @@ export function useSessionManager() {
       marketSnapshot.htf_events = null;
       marketSnapshot.hypothesis_h1 = null;
     }
+    if (clearRegime) {
+      marketSnapshot.market_regime = null;
+      marketSnapshot.market_regime_assessment = null;
+    } else if (snap.regimeAnalysis?.status === 'CONFIRMED') {
+      marketSnapshot.market_regime_assessment = snap.regimeAnalysis;
+    }
     if (clearMarketPulse) {
       marketSnapshot.auction_state = null;
       marketSnapshot.price_behaviour = null;
@@ -1061,6 +811,7 @@ export function useSessionManager() {
 
     const phase2HasData = Object.keys(snap.selections.preSessionContext || {}).length > 0 || !!snap.notes.preSessionContext;
     const phase3HasData = Object.keys(snap.selections.htfStructure || {}).length > 0 || !!snap.notes.htfStructure;
+    const phaseRegimeHasData = Object.keys(snap.selections.marketRegime || {}).length > 0 || !!snap.notes.marketRegime;
     const phase4HasData = Object.keys(snap.selections.marketPulse || {}).length > 0
       || Object.keys(snap.selections.liquidityContext || {}).length > 0
       || !!snap.notes.marketPulse
@@ -1076,10 +827,22 @@ export function useSessionManager() {
       stepTimestamps: options.stepTimestamps ?? persistedTimestamps,
       state_timeline: snap.stateTimeline,
       marketSnapshot,
-      ...(clearHypothesis
-        ? { hypothesisH1: null, ...(!options.preserveH1Proposal ? { hypothesisH1Proposal: null } : {}) }
+      ...(clearRegime
+        ? {
+            regimeAnalysis: null,
+            regimeProposal: null,
+            ...(clearHypothesis ? {
+              hypothesisH1: null,
+              ...(!options.preserveH1Proposal ? { hypothesisH1Proposal: null } : {}),
+            } : {}),
+          }
         : snap.h1Hypothesis
-          ? { hypothesisH1: snap.h1Hypothesis, ...(snap.h1Proposal ? { hypothesisH1Proposal: snap.h1Proposal } : {}) }
+          ? {
+              hypothesisH1: snap.h1Hypothesis,
+              ...(snap.h1Proposal ? { hypothesisH1Proposal: snap.h1Proposal } : {}),
+              ...(snap.regimeAnalysis ? { regimeAnalysis: snap.regimeAnalysis } : {}),
+              ...(snap.regimeProposal ? { regimeProposal: snap.regimeProposal } : {}),
+            }
           : snap.h1Proposal
             ? { hypothesisH1Proposal: snap.h1Proposal }
             : {}),
@@ -1105,6 +868,12 @@ export function useSessionManager() {
         ? { selections: snap.selections.htfStructure, note: snap.notes.htfStructure }
         : undefined,
 
+      phaseRegime: clearRegime
+        ? null
+        : phaseRegimeHasData
+          ? { selections: marketRegime, note: snap.notes.marketRegime || '' }
+          : undefined,
+
       phase4: clearMarketPulse
         ? null
         : phase4HasData || clearAfter === 'market_pulse'
@@ -1115,7 +884,8 @@ export function useSessionManager() {
             liquidityContext_note: snap.notes.liquidityContext,
           }
         : undefined,
-      ...(options.liveMarketContext ? { phaseLiveContext: options.liveMarketContext } : {}),
+      phaseLiveContext: correlatedContext,
+      executionObservations: snap.selections.executionObservations || {},
 
       phase5: clearDecisionPath ? null : snap.netraOutput ?? undefined,
 
@@ -1185,18 +955,22 @@ export function useSessionManager() {
   }, [dispatch, getAuthHeaders, showToast, session, currentModel, sysData]);
 
   const logout = useCallback(() => {
+    void fetch(`${API_BASE}/api/logout`, { method: 'POST', credentials: 'include', headers: getAuthHeaders() }).catch(() => undefined);
+    clearAccessToken();
     dispatch(setSession(null));
+    dispatch(clearWorkspace());
+    dispatch(netraApi.util.resetApiState());
     resetTerminalState();
-    localStorage.clear();
+    localStorage.removeItem('netra_session');
     navigate('/login');
-  }, [dispatch, resetTerminalState, navigate]);
+  }, [dispatch, getAuthHeaders, resetTerminalState, navigate]);
 
   const isLoggingIn = useSelector((s: RootState) => s.session.isLoggingIn);
   const activeSessionIdVal = useSelector((s: RootState) => s.session.activeSessionId);
 
   return {
     session, sessionInput, isLoggingIn, isInitializingMission, isLoadingSession, activeSessionId: activeSessionIdVal,
-    handleAuth, initializeMission, resumeSession, forkSession, forkCurrentSession, saveSession, resetTerminalState, logout, loadSessionById,
+    handleAuth, initializeMission, resumeSession, saveSession, resetTerminalState, logout, loadSessionById,
     setSession: (v: RootState['session']['session']) => dispatch(setSession(v)),
     setSessionInput: (v: RootState['session']['sessionInput']) => dispatch(setSessionInput(v)),
   };

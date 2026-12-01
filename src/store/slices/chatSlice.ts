@@ -2,7 +2,7 @@
 
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { ChatMessage } from '../../types';
-import { loadState } from '../../utils/storage';
+import { loadUserState, persistedUserId } from '../../utils/storage';
 
 export type ChatSource = 'terminal' | 'doctrine' | 'historical' | 'information' | 'news';
 
@@ -18,8 +18,8 @@ const initialState: ChatState = {
   chatHistory: [],
   chatInput: '',
   isAiLoading: false,
-  sources: loadState<ChatSource[]>('chatSources', ['information']),
-  chatId: loadState<string | null>('chatId', null),
+  sources: loadUserState<ChatSource[]>(persistedUserId(), 'chatSources', ['information']),
+  chatId: loadUserState<string | null>(persistedUserId(), 'chatId', null),
 };
 
 export const chatSlice = createSlice({

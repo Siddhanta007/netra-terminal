@@ -1,12 +1,15 @@
-// MAYA chat sidebar — conversation, model controls, tools/agents, and vision attachments.
+// Standalone MAYA conversation, agent library, model controls and image attachments.
 
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import ReactMarkdown from 'react-markdown';
 import { useNetra } from '../../context/NetraContext';
-import { setChatInput, type ChatSource } from '../../store/slices/chatSlice';
+import { setChatInput } from '../../store/slices/chatSlice';
 import { setSelectedModel, setModelConfig } from '../../store/slices/modelSlice';
 import type { RootState, AppDispatch } from '../../store';
+import MayaAgentDirectory, { MAX_MAYA_PACKS, useMayaCatalogue } from '@/features/maya/MayaAgentDirectory';
+import { ActionSpinner } from '@/components/UI/LoadingSpinners';
+import './maya-normal-chat.css';
 
 function MayaMark({ small = false }: { small?: boolean }) {
   return (
@@ -49,12 +52,19 @@ function formatThreadTime(value?: string) {
     : date.toLocaleDateString([], { day: '2-digit', month: 'short', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
 }
 
-export default function MayaChatPanel() {
+export default function MayaChatPanel({ workspace = false, onClose }: { workspace?: boolean; onClose?: () => void }) {
   const dispatch = useDispatch<AppDispatch>();
   const chatContainerRef = useRef<HTMLDivElement>(null);
+  const historyDrawerRef = useRef<HTMLElement>(null);
+  const historyTriggerRef = useRef<HTMLButtonElement>(null);
   const threadTitleInputRef = useRef<HTMLInputElement>(null);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [selectedPackIds, setSelectedPackIds] = useState<string[]>([]);
+  const [elapsed, setElapsed] = useState(0);
+  const catalogue = useMayaCatalogue();
+  const selectedPacks = selectedPackIds.flatMap(id => catalogue.agents.filter(agent => agent.id === id));
+  const expertiseLabel = selectedPacks.map(agent => agent.display_label || agent.name).join(' + ');
   const [threadEditor, setThreadEditor] = useState<'new' | 'rename' | null>(null);
   const [threadTitleDraft, setThreadTitleDraft] = useState('');
   const [isThreadSaving, setIsThreadSaving] = useState(false);
@@ -66,10 +76,24 @@ export default function MayaChatPanel() {
   const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null);
   const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isHistoryOpen && !toolsOpen) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setIsHistoryOpen(false); setToolsOpen(false);
+      if (isHistoryOpen) historyTriggerRef.current?.focus();
+    };
+    const outside = (event: PointerEvent) => {
+      if (isHistoryOpen && !historyDrawerRef.current?.contains(event.target as Node) && !historyTriggerRef.current?.contains(event.target as Node)) setIsHistoryOpen(false);
+    };
+    document.addEventListener('keydown', dismiss);
+    document.addEventListener('pointerdown', outside);
+    return () => { document.removeEventListener('keydown', dismiss); document.removeEventListener('pointerdown', outside); };
+  }, [isHistoryOpen, toolsOpen]);
+
   const chatHistory = useSelector((state: RootState) => state.chat.chatHistory);
   const chatInput = useSelector((state: RootState) => state.chat.chatInput);
   const isAiLoading = useSelector((state: RootState) => state.chat.isAiLoading);
-  const sources = useSelector((state: RootState) => state.chat.sources);
   const selectedModel = useSelector((state: RootState) => state.model.selectedModel);
   const modelConfig = useSelector((state: RootState) => state.model.modelConfig);
   const darkMode = useSelector((state: RootState) => state.ui.darkMode);
@@ -77,7 +101,6 @@ export default function MayaChatPanel() {
 
   const {
     handleSendMessage,
-    toggleSource,
     chatId,
     chatTitle,
     chatThreads,
@@ -94,13 +117,20 @@ export default function MayaChatPanel() {
     session,
   } = useNetra();
 
-  const toolOptions: Array<{ id: ChatSource; label: string; detail: string; kind: 'Tool' | 'Agent' }> = [
-    { id: 'terminal', label: 'Terminal Context', detail: 'Current captured workflow', kind: 'Tool' },
-    { id: 'doctrine', label: 'Doctrine RAG', detail: 'Pinaka rules and books', kind: 'Tool' },
-    { id: 'historical', label: 'Historian', detail: 'Past trades and outcomes', kind: 'Agent' },
-    { id: 'information', label: 'Knowledge RAG', detail: 'Reference information', kind: 'Tool' },
-    { id: 'news', label: 'Brave News', detail: 'Current external evidence', kind: 'Tool' },
-  ];
+  useEffect(() => {
+    if (!isAiLoading) { setElapsed(0); return; }
+    const started = Date.now();
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [isAiLoading]);
+  useEffect(() => {
+    if (catalogue.loading || catalogue.error) return;
+    setSelectedPackIds(current => {
+      const valid = current.filter(id => catalogue.agents.some(agent => agent.id === id)).slice(0, MAX_MAYA_PACKS);
+      return valid.length === current.length ? current : valid;
+    });
+  }, [catalogue.loading, catalogue.error, catalogue.agents]);
+  const send = () => { if (!isAiLoading) void handleSendMessage({ packIds: selectedPackIds, excludeTerminal: true }); };
 
   useEffect(() => {
     if (chatContainerRef.current) chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
@@ -189,10 +219,10 @@ export default function MayaChatPanel() {
     muted: 'rgba(218,224,237,0.54)', soft: '#121620', aiText: '#e5e9f2',
     shadow: 'rgba(0,0,0,0.5)', matte: '#11141b', matteRaised: '#181c25', matteAccent: '#1b2740',
   } : {
-    panel: '#f8f9fc', header: '#fafbfe', chat: '#f0f2f7', surface: '#f8f9fc',
-    border: 'rgba(42,53,72,0.11)', strongBorder: 'rgba(42,53,72,0.19)', text: '#131a29',
-    muted: 'rgba(35,45,63,0.54)', soft: '#f0f3f8', aiText: '#131a29',
-    shadow: 'rgba(32,42,58,0.16)', matte: '#eef1f6', matteRaised: '#f8f9fc', matteAccent: '#e5ebf8',
+    panel: '#ffffff', header: '#ffffff', chat: '#ffffff', surface: '#ffffff',
+    border: '#e1dfe6', strongBorder: '#c9c4d0', text: '#292536',
+    muted: '#726d7e', soft: '#f3f0f7', aiText: '#292536',
+    shadow: 'transparent', matte: '#f7f5f9', matteRaised: '#ffffff', matteAccent: '#eee8f4',
   };
   const panelTheme = {
     '--maya-panel': colors.panel,
@@ -219,17 +249,18 @@ export default function MayaChatPanel() {
   ];
 
   return (
-    <section className="maya-chat-panel" style={panelTheme}>
-      <header className="maya-chat-header">
-        <button type="button" className="maya-chat-history-trigger" onClick={toggleHistory} aria-expanded={isHistoryOpen} aria-controls="maya-chat-history-drawer" title="Conversation history">
-          <MayaMark />
-          <div className="maya-chat-title-copy">
-            <span className="maya-chat-brand">MAYA</span>
-            <span className="maya-chat-thread-title" title={visibleThreadTitle}>{visibleThreadTitle}</span>
-          </div>
-          <svg className={`maya-chat-history-chevron ${isHistoryOpen ? 'is-open' : ''}`} width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-        </button>
-        <div className="maya-chat-header-actions">
+    <section className={`maya-chat-panel maya-normal-chat ${workspace ? 'is-workspace' : 'is-sidebar'} ${toolsOpen ? 'library-open' : ''}`} style={panelTheme} aria-label="Maya chat workspace">
+      <div id="maya-controls-sidebar" className="maya-library-wrap">
+        <div className="maya-library-header">
+          <button ref={historyTriggerRef} type="button" className="maya-chat-history-trigger" onClick={toggleHistory} aria-expanded={isHistoryOpen} aria-controls="maya-chat-history-drawer" title="Conversation history">
+            <MayaMark />
+            <div className="maya-chat-title-copy">
+              <span className="maya-chat-brand">Maya</span>
+              <span className="maya-chat-thread-title" title={visibleThreadTitle}>{visibleThreadTitle}</span>
+            </div>
+            <svg className={`maya-chat-history-chevron ${isHistoryOpen ? 'is-open' : ''}`} width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </button>
+          <div className="maya-chat-header-actions" role="group" aria-label="Maya conversation controls">
           <button type="button" className="maya-chat-icon-button tone-blue" onClick={() => openThreadEditor('new')} aria-label="New conversation" title="New conversation">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 5v14M5 12h14" /></svg>
           </button>
@@ -239,25 +270,29 @@ export default function MayaChatPanel() {
           <button type="button" className="maya-chat-icon-button tone-cyan" onClick={summarizeNow} disabled={isAiLoading || chatHistory.length === 0} aria-label="Compact conversation memory" title="Compact conversation memory">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 6h16M7 11h10M9 16h6" /><path d="m10 20 2 2 2-2" /></svg>
           </button>
+          {onClose && <button type="button" className="maya-chat-icon-button" onClick={onClose} aria-label="Close Maya" title="Close Maya">×</button>}
+          </div>
         </div>
-      </header>
+        <MayaAgentDirectory agents={catalogue.agents} selectedIds={selectedPackIds} onSelect={setSelectedPackIds} disabled={isAiLoading} loading={catalogue.loading} error={catalogue.error} retry={catalogue.retry} />
+        <button type="button" className="maya-library-close" onClick={() => setToolsOpen(false)} aria-label="Close agent library">×</button>
+      </div>
 
       {isHistoryOpen && (
-        <section id="maya-chat-history-drawer" className="maya-chat-history-drawer" aria-label="Maya conversation history">
+        <section ref={historyDrawerRef} id="maya-chat-history-drawer" className="maya-chat-history-drawer" aria-label="Maya conversation history">
           <header>
             <div>
               <span>Conversations</span>
               <small>{chatThreads.length === 1 ? '1 saved chat' : `${chatThreads.length} saved chats`}</small>
             </div>
             <button type="button" onClick={() => void loadChatThreads()} disabled={isChatThreadsLoading} aria-label="Refresh conversations" title="Refresh conversations">
-              <svg className={isChatThreadsLoading ? 'is-spinning' : ''} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 11a8.1 8.1 0 1 0 .2 3" /><path d="M20 4v7h-7" /></svg>
+              {isChatThreadsLoading ? <ActionSpinner micro showLabel={false} label="Refreshing conversations" /> : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 11a8.1 8.1 0 1 0 .2 3" /><path d="M20 4v7h-7" /></svg>}
             </button>
           </header>
 
           <div className="maya-chat-thread-list custom-scrollbar">
             {isChatThreadsLoading && chatThreads.length === 0 && (
               <div className="maya-chat-thread-state" role="status">
-                <span className="netra-loading-dots" aria-hidden="true"><i /><i /><i /></span>
+                <ActionSpinner compact showLabel={false} label="Loading conversations" />
                 <span>Loading conversations</span>
               </div>
             )}
@@ -341,8 +376,16 @@ export default function MayaChatPanel() {
         {chatHistory.length === 0 && (
           <div className="maya-chat-empty">
             <MayaMark />
-            <span>Conversation ready</span>
-            <p>Ask Maya to inspect terminal context, doctrine, history, knowledge, or current news.</p>
+            <span className="maya-welcome-kicker">A second perspective, within reach.</span>
+            <h1>What are you<br />working on?</h1>
+            <p>Explore an idea, question the evidence, or bring a specialist into the conversation.</p>
+            <div className="maya-chat-starters">
+              {[
+                ['Explore an idea', 'Help me turn a market observation into a clear, testable research question.'],
+                ['Check the evidence', 'Help me review a strategy thesis. What evidence would support or contradict it?'],
+                ['Research the news', 'Help me research current market news. Ask which market or company I want to investigate.'],
+              ].map(([label, prompt]) => <button key={label} type="button" onClick={() => { dispatch(setChatInput(prompt)); setSelectedPackIds([]); }}><span>{label}</span><span aria-hidden="true">↗</span></button>)}
+            </div>
           </div>
         )}
 
@@ -350,9 +393,13 @@ export default function MayaChatPanel() {
           <article key={index} className={`maya-chat-message is-${message.role === 'user' ? 'user' : 'maya'}`}>
             {message.role !== 'user' && <MayaMark small />}
             <div className="maya-chat-bubble markdown-content">
+              <div className="maya-message-byline"><strong>{message.role === 'user' ? 'You' : 'Maya'}</strong>{message.ts && <time>{new Date(message.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}</div>
+              {!!message.agents_invoked?.length && <div className="maya-message-agents">{message.agents_invoked.map(agent => <span key={agent}>{agent}</span>)}</div>}
               <div className={`prose prose-sm max-w-none ${darkMode ? 'prose-invert' : ''}`}>
                 <MessageContent text={message.text} dark={darkMode} />
               </div>
+              {!!message.reasoning_steps?.length && <details className="maya-public-notes"><summary>Assessment notes</summary>{message.reasoning_steps.map((step, i) => <p key={i}><strong>{step.agent}</strong> {step.content}</p>)}</details>}
+              {message.evidence && Object.keys(message.evidence).length > 0 && <details className="maya-public-notes"><summary>Evidence used</summary><dl>{Object.entries(message.evidence).map(([key, value]) => <div key={key}><dt>{key.replace(/_/g, ' ')}</dt><dd>{Array.isArray(value) ? value.join(', ') : typeof value === 'object' ? 'Reviewed supplied evidence' : String(value ?? 'Unavailable')}</dd></div>)}</dl></details>}
             </div>
           </article>
         ))}
@@ -361,8 +408,8 @@ export default function MayaChatPanel() {
           <div className="maya-chat-message is-maya is-loading" role="status" aria-live="polite" aria-label="Maya is responding">
             <MayaMark small />
             <div className="maya-chat-bubble">
-              <span>Maya is working</span>
-              <span className="netra-loading-dots" aria-hidden="true"><i /><i /><i /></span>
+              <span>{expertiseLabel ? `Working with ${expertiseLabel}` : 'Maya is working'}</span><time>{elapsed}s</time>
+              <ActionSpinner compact showLabel={false} label="Maya is working" />
             </div>
           </div>
         )}
@@ -418,10 +465,10 @@ export default function MayaChatPanel() {
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
-                handleSendMessage();
+                send();
               }
             }}
-            placeholder="Ask Maya about this market…"
+            placeholder={expertiseLabel ? `Ask ${expertiseLabel}…` : 'Ask Maya anything about your research…'}
             rows={3}
             className="custom-scrollbar"
           />
@@ -448,58 +495,17 @@ export default function MayaChatPanel() {
 
               <div className="maya-chat-tools-menu">
                 <button type="button" className={`maya-chat-tools-trigger ${toolsOpen ? 'is-active' : ''}`} onClick={() => setToolsOpen(open => !open)} aria-expanded={toolsOpen}>
-                  <span>Tools &amp; Agents</span>
-                  <em>{sources.length}</em>
+                  <span>{expertiseLabel || 'Expertise · Auto'}</span>
+                  <em>{selectedPackIds.length || catalogue.agents.length}</em>
                   <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6" /></svg>
                 </button>
-                {toolsOpen && (
-                  <>
-                    <button type="button" className="maya-chat-menu-backdrop" onClick={() => setToolsOpen(false)} aria-label="Close tools and agents" />
-                    <div className="maya-chat-tools-popover">
-                      <header>
-                        <div><span>Evidence access</span><small>Sources Maya may use in this chat</small></div>
-                        <em>{sources.length} active</em>
-                      </header>
-                      <div className="maya-chat-tools-list">
-                        {toolOptions.map(option => {
-                          const selected = sources.includes(option.id);
-                          return (
-                            <button
-                              type="button"
-                              key={option.id}
-                              className={selected ? 'is-selected' : ''}
-                              onClick={() => toggleSource(option.id)}
-                              aria-pressed={selected}
-                            >
-                              <span className={`maya-chat-tool-icon is-${option.kind.toLowerCase()}`} aria-hidden="true">
-                                {option.kind === 'Agent' ? (
-                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                                    <path d="M12 3v3M5.6 5.6l2.1 2.1M3 12h3M18 12h3M16.3 7.7l2.1-2.1" />
-                                    <path d="M8 15.5a5 5 0 1 1 8 0L14.7 17H9.3L8 15.5Z" />
-                                    <path d="M9.5 20h5" />
-                                  </svg>
-                                ) : (
-                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                                    <circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" />
-                                    <path d="m8.2 10.8 7.6-3.6M8.2 13.2l7.6 3.6" />
-                                  </svg>
-                                )}
-                              </span>
-                              <span className="maya-chat-tool-copy"><strong>{option.label}</strong><small>{option.detail}</small></span>
-                              <span className="maya-chat-tool-switch" aria-hidden="true"><i /></span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </>
-                )}
+
               </div>
             </div>
 
-            <button type="button" className="maya-chat-send" onClick={handleSendMessage} disabled={!chatInput.trim() || isAiLoading} aria-label="Send message" title="Send message">
+            <button type="button" className="maya-chat-send" onClick={send} disabled={!chatInput.trim() || isAiLoading} aria-label="Send message" title="Send message">
               {isAiLoading
-                ? <span className="netra-loading-dots" aria-hidden="true"><i /><i /><i /></span>
+                ? <ActionSpinner compact showLabel={false} label="Maya is working" />
                 : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="m5 12 14-7-4 14-3-6Z" /><path d="m12 13 7-8" /></svg>}
             </button>
           </div>

@@ -3,6 +3,7 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { loadState } from '../../utils/storage';
 import { Session, SessionInput } from '../../types';
+import { getAccessToken } from '../../utils/authToken';
 
 interface TokenClaims {
   sub?: string;
@@ -22,7 +23,7 @@ interface SessionState {
 
 const decodeTokenClaims = (): TokenClaims | null => {
   try {
-    const token = localStorage.getItem('netra_token');
+    const token = getAccessToken();
     const payload = token?.split('.')[1];
     if (!payload) return null;
 

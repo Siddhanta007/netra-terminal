@@ -1,0 +1,146 @@
+/* Standalone Maya only. Terminal workspaces retain their own chat presentation. */
+.maya-workspace-page { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.maya-normal-chat { --maya-accent: #756087; --maya-pane-width: 100%; --maya-controls-height: 68px; font-family: Inter, system-ui, sans-serif; }
+.maya-normal-chat.is-workspace { --maya-pane-width: clamp(260px, 19vw, 284px); display: grid; grid-template-columns: var(--maya-pane-width) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+.maya-normal-chat .maya-chat-history-trigger { flex: 1 1 auto; width: 100%; }
+.maya-normal-chat .maya-chat-brand { color: var(--maya-accent); font-size: 10px; letter-spacing: .16em; }
+.maya-normal-chat .maya-chat-thread-title { font-size: 14px; font-weight: 550; }
+.maya-normal-chat .maya-chat-title-copy { gap: 4px; }
+.maya-normal-chat .maya-chat-mark { width: 34px; height: 34px; flex-basis: 34px; border-radius: 50%; border-color: var(--maya-border); background: var(--maya-soft); color: var(--maya-accent); }
+.maya-normal-chat .maya-chat-mark.is-small { width: 28px; height: 28px; flex-basis: 28px; background: var(--maya-soft); color: var(--maya-accent); border-color: var(--maya-border); }
+.maya-normal-chat .maya-chat-icon-button { width: 34px; height: 34px; color: var(--maya-muted); border-color: transparent; background: transparent; border-radius: 6px; font-size: 22px; }
+.maya-normal-chat .maya-chat-icon-button:hover:not(:disabled), .maya-normal-chat .maya-chat-tool-button:hover { color: var(--maya-accent); background: var(--maya-soft); border-color: var(--maya-border); }
+.maya-normal-chat button { transition: background 150ms ease, color 150ms ease, transform 100ms ease; }
+.maya-normal-chat button:active:not(:disabled) { transform: scale(.97); }
+.maya-normal-chat button:focus-visible, .maya-normal-chat label:focus-within { outline: 2px solid var(--maya-accent); outline-offset: 2px; }
+.maya-normal-chat .maya-chat-history-trigger:hover .maya-chat-thread-title, .maya-normal-chat .maya-chat-history-trigger:hover .maya-chat-history-chevron { color: var(--maya-accent); }
+.maya-library-wrap { position: relative; min-height: 0; grid-column: 1; grid-row: 1 / 3; display: flex; flex-direction: column; border-right: 1px solid var(--maya-border); background: var(--maya-matte); overflow: hidden; }
+.maya-library-header { display: flex; flex: 0 0 var(--maya-controls-height); box-sizing: border-box; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--maya-border); background: var(--maya-header); }
+.maya-library-header .maya-chat-history-trigger { flex: 1 1 0; width: auto; gap: 8px; }
+.maya-library-header .maya-chat-mark { width: 28px; height: 28px; flex-basis: 28px; }
+.maya-library-header .maya-chat-title-copy { flex: 1; }
+.maya-library-header .maya-chat-history-chevron { width: 9px; margin-left: 0; }
+.maya-library-header .maya-chat-header-actions { gap: 2px; padding: 0; }
+.maya-library-header .maya-chat-icon-button { width: 26px; height: 30px; font-size: 20px; }
+.maya-directory { flex: 1; min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; padding: 22px 14px 0; color: var(--maya-text); }
+.maya-directory > header { display: grid; gap: 7px; margin: 0 10px 16px; flex-shrink: 0; }
+.maya-directory > header > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 650; }
+.maya-directory > header em { color: var(--maya-accent); font-size: 11px; font-style: normal; font-weight: 500; font-variant-numeric: tabular-nums; }
+.maya-directory > header small { font-size: 11px; color: var(--maya-muted); line-height: 1.5; }
+.maya-directory-controls { flex-shrink: 0; padding-bottom: 16px; border-bottom: 1px solid var(--maya-border); }
+.maya-directory-controls > input { width: 100%; height: 36px; padding: 0 11px; font: 12px Inter, sans-serif; color: var(--maya-text); background: var(--maya-surface); border: 1px solid var(--maya-border); border-radius: 6px; outline: none; }
+.maya-directory-controls > input:focus { border-color: var(--maya-accent); outline: 1px solid var(--maya-accent); outline-offset: 0; }
+.maya-directory-groups { min-height: 0; flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; padding: 4px 0 24px; }
+.maya-directory-feedback { min-height: 64px; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 10px; }
+.maya-directory-feedback > button { width: auto; }
+.maya-directory-feedback > p { margin: 0; }
+.maya-directory button { width: 100%; display: flex; align-items: center; gap: 12px; padding: 11px 10px; color: var(--maya-text); background: transparent; border: 0; border-radius: 6px; text-align: left; cursor: pointer; }
+.maya-directory button > span { min-width: 0; flex: 1; }
+.maya-directory button strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 550; line-height: 1.5; }
+.maya-directory button small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; color: var(--maya-muted); font-size: 11px; line-height: 1.5; }
+.maya-directory .maya-agent-row { height: 78px; min-height: 78px; margin-block: 3px; }
+.maya-directory button > i { margin-left: auto; font-style: normal; color: var(--maya-accent); flex: 0 0 12px; text-align: center; }
+.maya-directory button:hover:not(:disabled) { background: var(--maya-soft); }
+.maya-directory button.is-selected { background: var(--maya-matte-accent); }
+.maya-directory button:disabled { opacity: .5; cursor: not-allowed; }
+.maya-directory .maya-auto-route { min-height: 72px; margin-top: 12px; }
+.maya-auto-route > span:first-child { flex: 0 0 22px; font-size: 20px; color: var(--maya-accent); }
+.maya-directory h3 { margin: 20px 10px 8px; color: var(--maya-muted); font: 600 10px/1.6 Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+.maya-directory p { color: var(--maya-muted); margin: 12px 10px; font-size: 11px; line-height: 1.7; }
+.maya-directory .maya-image-capability { margin-top: 24px; padding-top: 2px; border-top: 1px solid var(--maya-border); }
+.maya-library-close { display: none; }
+.maya-normal-chat .maya-chat-history { grid-column: 2; grid-row: 1; padding: 32px max(32px, calc((100% - 880px) / 2)); gap: 28px; background: var(--maya-chat); scrollbar-gutter: stable; overscroll-behavior: contain; }
+.maya-normal-chat .maya-chat-empty { gap: 0; padding: 32px 16px; min-height: 100%; }
+.maya-normal-chat .maya-chat-empty .maya-chat-mark { width: 48px; height: 48px; margin-bottom: 24px; }
+.maya-normal-chat .maya-chat-empty > .maya-welcome-kicker { color: var(--maya-accent); font: 500 12px/1.6 Inter, sans-serif; letter-spacing: 0; text-transform: none; }
+.maya-normal-chat .maya-chat-empty h1 { margin: 18px 0; color: var(--maya-text); font: 500 clamp(30px, 3.1vw, 46px)/1.15 Inter, sans-serif; letter-spacing: -.045em; }
+.maya-normal-chat .maya-chat-empty p { max-width: 440px; color: var(--maya-muted); font-size: 14px; line-height: 1.8; }
+.maya-chat-starters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 32px; width: 100%; max-width: 680px; }
+.maya-chat-starters button { display: flex; align-items: center; justify-content: space-between; gap: 15px; min-height: 62px; padding: 16px; text-align: left; background: var(--maya-surface); color: var(--maya-text); border: 1px solid var(--maya-border); border-radius: 8px; font-size: 12px; cursor: pointer; }
+.maya-chat-starters button:hover { background: var(--maya-soft); }
+.maya-chat-starters button > span:last-child { color: var(--maya-accent); }
+.maya-normal-chat .maya-chat-message { align-items: flex-start; gap: 12px; }
+.maya-normal-chat .maya-chat-bubble { max-width: 100%; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--maya-text); box-shadow: none; font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
+.maya-normal-chat .maya-chat-message.is-maya .maya-chat-bubble { flex: 1; }
+.maya-normal-chat .maya-chat-message.is-user .maya-chat-bubble { max-width: 85%; background: var(--maya-soft); color: var(--maya-text); border: 0; border-radius: 12px; padding: 16px 20px; box-shadow: none; }
+.maya-message-byline { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 11px; }
+.maya-message-byline strong { font-weight: 650; }
+.maya-message-byline time { color: var(--maya-muted); font-size: 10px; }
+.maya-message-agents { display: flex; flex-wrap: wrap; gap: 8px; color: var(--maya-accent); font-size: 10px; margin-bottom: 12px; }
+.maya-message-agents span + span::before { content: '·'; margin-right: 8px; }
+.maya-normal-chat .maya-chat-bubble .prose { font-size: inherit; line-height: inherit; }
+.maya-public-notes { border-top: 1px solid var(--maya-border); margin-top: 16px; padding-top: 10px; color: var(--maya-muted); font-size: 12px; }
+.maya-public-notes summary { cursor: pointer; color: var(--maya-accent); }
+.maya-public-notes p { margin: 12px 0; }
+.maya-public-notes dl > div { display: flex; gap: 15px; margin-top: 8px; }
+.maya-public-notes dt { text-transform: capitalize; min-width: 110px; }
+.maya-public-notes dd { margin: 0; }
+.maya-normal-chat .maya-chat-message.is-loading .maya-chat-bubble { font: 12px Inter, sans-serif; padding: 7px 0; letter-spacing: 0; }
+.maya-normal-chat .maya-chat-thinking { border-color: var(--maya-border); background: var(--maya-soft); }
+.maya-normal-chat .maya-chat-thinking summary { color: var(--maya-accent); }
+.maya-normal-chat .maya-chat-composer-area { grid-column: 2; grid-row: 2; border: 0; background: var(--maya-panel); box-shadow: none; padding: 16px max(32px, calc((100% - 880px) / 2)) 18px; }
+.maya-normal-chat .maya-chat-composer { border-color: var(--maya-border-strong); border-radius: 12px; background: var(--maya-surface); box-shadow: none; }
+.maya-normal-chat .maya-chat-composer:focus-within { border-color: var(--maya-accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--maya-accent) 16%, transparent); }
+.maya-normal-chat .maya-chat-composer > textarea { min-height: 92px; max-height: 220px; padding: 20px 20px 10px; font-size: 14px; outline: none; }
+.maya-normal-chat .maya-chat-composer-toolbar { gap: 12px; padding: 6px 12px 12px; }
+.maya-normal-chat .maya-chat-composer-tools { flex-wrap: wrap; gap: 7px; }
+.maya-normal-chat .maya-chat-model-select { height: 34px; border: 0; gap: 8px; padding: 0 8px; }
+.maya-normal-chat .maya-chat-model-select > span { font-size: 9px; font-weight: 500; }
+.maya-normal-chat .maya-chat-model-select strong { max-width: 200px; font-size: 11px; font-weight: 500; }
+.maya-normal-chat .maya-chat-tool-button { height: 34px; width: 34px; flex-basis: 34px; border-color: transparent; background: transparent; border-radius: 6px; }
+.maya-normal-chat .maya-chat-send { width: 38px; height: 38px; flex-basis: 38px; border-radius: 8px; border: 0; background: var(--maya-accent); color: white; }
+.maya-normal-chat .maya-chat-send:hover:not(:disabled) { background: #5e4a70; box-shadow: none; transform: translateY(-1px); }
+.maya-normal-chat .maya-chat-send:disabled { background: var(--maya-soft); color: var(--maya-muted); }
+.maya-normal-chat .maya-chat-composer-hint { padding-top: 9px; font-size: 10px; }
+.maya-normal-chat .maya-chat-tools-trigger { height: 34px; border-radius: 6px; border-color: var(--maya-border); color: var(--maya-accent); }
+.maya-normal-chat .maya-chat-tools-trigger > span { font: 500 10px Inter, sans-serif; letter-spacing: 0; text-transform: none; }
+.maya-normal-chat .maya-chat-tools-trigger em { background: var(--maya-soft); color: var(--maya-accent); }
+.maya-normal-chat .maya-chat-tools-trigger:hover { background: var(--maya-soft); border-color: var(--maya-border-strong); }
+.maya-normal-chat .maya-chat-config-panel { max-height: 230px; overflow: auto; border-radius: 8px; }
+.maya-normal-chat .maya-chat-config-panel header span { font-size: 12px; }
+.maya-normal-chat .maya-chat-config-panel header small, .maya-normal-chat .maya-chat-param > span { font-size: 11px; }
+.maya-normal-chat .maya-chat-param input { accent-color: var(--maya-accent); }
+.maya-normal-chat .maya-chat-history-drawer { top: var(--maya-controls-height); right: auto; bottom: 0; left: 0; width: var(--maya-pane-width); box-sizing: border-box; z-index: 25; box-shadow: none; border-right: 1px solid var(--maya-border); background: var(--maya-panel); }
+.maya-normal-chat .maya-chat-history-drawer > header { padding: 20px; }
+.maya-normal-chat .maya-chat-history-drawer > header span { font-size: 12px; }
+.maya-normal-chat .maya-chat-history-drawer > header small { font-size: 11px; }
+.maya-normal-chat .maya-chat-thread-open span { font-size: 13px; }
+.maya-normal-chat .maya-chat-thread-open small { font-size: 10px; }
+.maya-normal-chat .maya-chat-thread-editor { position: absolute; z-index: 26; top: calc(var(--maya-controls-height) + 8px); right: auto; left: 12px; width: calc(var(--maya-pane-width) - 24px); box-sizing: border-box; grid-template-columns: 1fr 1fr; background: var(--maya-panel); border: 1px solid var(--maya-border); border-radius: 8px; box-shadow: 0 8px 24px color-mix(in srgb, var(--maya-text) 8%, transparent); padding: 16px; }
+.maya-normal-chat .maya-chat-thread-editor > div { display: grid; gap: 5px; }
+.maya-normal-chat .maya-chat-thread-editor > input { grid-column: 1 / -1; font-size: 13px; }
+.maya-normal-chat .maya-chat-thread-editor input:focus { border-color: var(--maya-accent); box-shadow: none; }
+.maya-normal-chat .maya-chat-thread-editor button[type='submit'] { background: var(--maya-accent); border-color: var(--maya-accent); color: white; }
+.maya-normal-chat .maya-chat-thread-editor button[type='button'] { display: block; }
+.maya-normal-chat.is-sidebar .maya-library-wrap { display: none; }
+.maya-normal-chat.is-sidebar.library-open .maya-library-wrap { display: flex; position: absolute; z-index: 20; inset: 0; border: 0; }
+.maya-normal-chat.is-sidebar .maya-library-close { display: block; position: absolute; top: 18px; right: 16px; border: 0; background: transparent; color: var(--maya-muted); font-size: 24px; cursor: pointer; }
+.maya-normal-chat.is-sidebar .maya-library-header { padding-right: 52px; }
+.maya-normal-chat.is-sidebar .maya-chat-history, .maya-normal-chat.is-sidebar .maya-chat-composer-area { padding-inline: 22px; }
+.maya-normal-chat.is-sidebar .maya-chat-starters { grid-template-columns: 1fr; }
+.maya-normal-chat.is-sidebar .maya-chat-empty h1 { font-size: 34px; }
+.maya-normal-chat.is-sidebar .maya-chat-model-select strong { max-width: 110px; }
+.maya-normal-chat .maya-chat-message.is-loading time { min-width: 3ch; font-variant-numeric: tabular-nums; }
+.maya-normal-chat .maya-chat-history-drawer .maya-chat-thread-state { min-height: 100px; }
+@media (min-width: 901px) { .maya-normal-chat.is-workspace .maya-chat-tools-menu { display: none; } }
+@media (max-width: 900px) {
+  .maya-normal-chat.is-workspace { --maya-pane-width: 100%; grid-template-columns: minmax(0, 1fr); }
+  .maya-normal-chat.is-workspace .maya-library-wrap { display: none; }
+  .maya-normal-chat.is-workspace.library-open .maya-library-wrap { display: flex; position: absolute; z-index: 20; inset: 0; border: 0; }
+  .maya-normal-chat.is-workspace .maya-library-close { display: block; position: absolute; top: 18px; right: 20px; background: transparent; border: 0; color: var(--maya-muted); font-size: 24px; cursor: pointer; }
+  .maya-normal-chat .maya-library-header { padding-right: 56px; }
+  .maya-normal-chat .maya-chat-history, .maya-normal-chat .maya-chat-composer-area { grid-column: 1; padding-inline: 24px; }
+  .maya-chat-starters { max-width: 100%; }
+}
+@media (max-width: 560px) {
+  .maya-normal-chat .maya-chat-header-actions { gap: 2px; }
+  .maya-normal-chat .maya-chat-history { padding: 20px 16px; }
+  .maya-normal-chat .maya-chat-composer-area { padding: 10px 12px; }
+  .maya-normal-chat .maya-chat-empty { padding: 20px 0; }
+  .maya-chat-starters { grid-template-columns: 1fr; margin-top: 24px; }
+  .maya-chat-starters button { min-height: 44px; padding: 12px 16px; }
+  .maya-normal-chat .maya-chat-model-select strong { max-width: 110px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .maya-normal-chat *, .maya-normal-chat *::before, .maya-normal-chat *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

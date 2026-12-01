@@ -4,10 +4,14 @@ const DEFAULT_HF_SPACE_URL = 'https://siddhanta007-netra-server.hf.space';
 
 export default async function handler(req, res) {
   const hfToken = process.env.HF_TOKEN;
+  const proxySecret = process.env.NETRA_PROXY_SECRET;
   const hfSpaceUrl = (process.env.HF_SPACE_URL || DEFAULT_HF_SPACE_URL).replace(/\/$/, '');
 
   if (!hfToken) {
     return res.status(500).json({ detail: 'HF_TOKEN is not configured on Vercel' });
+  }
+  if (!proxySecret) {
+    return res.status(500).json({ detail: 'NETRA_PROXY_SECRET is not configured on Vercel' });
   }
 
   const path = Array.isArray(req.query.path) ? req.query.path.join('/') : req.query.path || '';
@@ -31,13 +35,14 @@ export default async function handler(req, res) {
   for (const [key, value] of Object.entries(req.headers)) {
     if (value == null) continue;
     const lower = key.toLowerCase();
-    if (['authorization', 'content-length', 'host', 'connection'].includes(lower)) continue;
+    if (['authorization', 'x-netra-authorization', 'x-netra-proxy-secret', 'content-length', 'host', 'connection'].includes(lower)) continue;
     headers.set(key, Array.isArray(value) ? value.join(', ') : value);
   }
 
   if (req.headers.authorization) {
     headers.set('x-netra-authorization', req.headers.authorization);
   }
+  headers.set('x-netra-proxy-secret', proxySecret);
   headers.set('authorization', `Bearer ${hfToken}`);
 
   const chunks = [];
@@ -53,7 +58,7 @@ export default async function handler(req, res) {
       redirect: 'manual',
     });
 
-    for (const name of ['content-type', 'content-disposition', 'cache-control']) {
+    for (const name of ['content-type', 'content-disposition', 'cache-control', 'set-cookie']) {
       const value = upstream.headers.get(name);
       if (value) res.setHeader(name, value);
     }

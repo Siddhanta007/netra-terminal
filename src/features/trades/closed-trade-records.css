@@ -1,0 +1,22 @@
+.closed-trade-records { margin:0;padding:0;background:#08090a;color:#fff;border-top:1px solid #62676d;font:400 11px/1.5 var(--terminal-font-ui,Inter,system-ui,sans-serif); }
+.closed-trade-records>header,.closed-trade-records article>header { display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;border-bottom:1px solid #303842; }
+.closed-trade-records>header>strong { font-weight:600;font-size:12px; }
+.closed-trade-records small { color:#b2bac2; }
+.closed-trade-records>p { margin:0;padding:20px 16px;color:#b2bac2; }
+.closed-trade-records article { border-bottom:1px solid #303842; }
+.closed-trade-records button { cursor:pointer;color:#fff; }
+.closed-record-open { display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;min-width:0; }
+.closed-record-open>strong { font-size:12px;font-weight:600; }
+.closed-record-open>span { color:#d0d5da; }
+.closed-record-commit { flex-shrink:0;padding:8px 14px;background:#08090a;border:1px solid #9d91b1;transition:background .15s,color .15s,transform .1s; }
+.closed-record-commit:hover:enabled { background:#9d91b1;color:#08090a; }
+.closed-record-commit:active:enabled { transform:scale(.96); }
+.closed-record-commit:disabled { opacity:.5;cursor:default; }
+.closed-trade-records button:focus-visible,.closed-record-evidence>summary:focus-visible { outline:1px solid #fff;outline-offset:3px; }
+.closed-record-detail { padding:12px 16px; }
+.closed-record-evidence { padding:6px 0; }
+.closed-record-evidence>summary { cursor:pointer;text-transform:capitalize; }
+.closed-record-evidence>.closed-record-evidence,.closed-record-value { margin-left:12px; }
+.closed-record-value { display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr);gap:12px;padding:4px 0; }
+.closed-record-value>span { color:#b2bac2;text-transform:capitalize; }
+.closed-record-value>strong { white-space:pre-wrap;overflow-wrap:anywhere;font-weight:400; }

@@ -71,28 +71,15 @@ const WEAPON_NAME_MAP: Record<string, string> = {
 // — lives in `command` after the states.json routing swap. Drives node/track colour.
 function tacticalHex(v?: string | null): string {
   switch ((v || '').toUpperCase()) {
-    case 'STRIKE':        return '#ffd700';
-    case 'INTERCEPTION':  return '#38bdf8';
-    case 'SATURATION':    return '#f97316';
+    case 'STRIKE':        return 'hsl(40, 35%, 48%)';
+    case 'INTERCEPTION':  return 'hsl(174, 38%, 42%)';
+    case 'SATURATION':    return 'hsl(22, 38%, 48%)';
     case 'WATCH':         return '#a78bfa';
-    case 'NO_ENGAGEMENT': return '#ef4444';
+    case 'NO_ENGAGEMENT': return 'hsl(348, 36%, 58%)';
     default:              return '#64748b';
   }
 }
 // The engagement posture (ENGAGE / STAND_DOWN / NO_ENGAGEMENT) — lives in `posture`.
-function engageHex(v?: string | null): string {
-  return v === 'ENGAGE' ? '#22c55e' : v ? '#ef4444' : '#94a3b8';
-}
-
-function StateMetric({ label, value, color }: { label: string; value: string; color: string }) {
-  return (
-    <div className="state-hypothesis-metric">
-      <span>{label}</span>
-      <strong style={{ color }}>{value}</strong>
-    </div>
-  );
-}
-
 function StateDetailRows({ title, items }: { title: string; items?: string[] }) {
   if (!items?.length) return null;
   return (
@@ -123,41 +110,21 @@ function StateHero({ state, label }: { state: RecognizedState; label?: string })
     <section
       className="state-hypothesis-card"
       style={{ '--state-accent': accent } as React.CSSProperties}
-      aria-label={`Selected market pulse hypothesis ${state.state_id || ''}`}
+      aria-label={`${label || 'Environment hypothesis'} ${state.state_id || ''}`}
     >
-      <header className="state-hypothesis-header">
-        <div className="state-hypothesis-heading">
-          <span className="state-hypothesis-eyebrow">{label || 'Market Pulse Hypothesis'}</span>
-          <div className="state-hypothesis-identity">
-            <strong>{state.state_id || 'NS —'}</strong>
-            <div>
-              <h3>{state.state_name || 'Unnamed hypothesis'}</h3>
-              {state.mode && <span>{state.mode}</span>}
-            </div>
-          </div>
-        </div>
-        <span className="state-hypothesis-selected">Selected</span>
-      </header>
-
-      <div className="state-hypothesis-metrics">
-        <StateMetric label="Command" value={(state.command || '—').replace(/_/g, ' ')} color={accent} />
-        <StateMetric label="Posture" value={(state.posture || '—').replace(/_/g, ' ')} color={engageHex(state.posture)} />
-        {state.status && (
-          <StateMetric label="Status" value={state.status.replace(/_/g, ' ')} color={state.status === 'OK' ? '#86efac' : '#fbbf24'} />
-        )}
+      <div className="state-hypothesis-summary">
+        <strong>{state.state_id || 'NS —'}</strong>
+        <span aria-hidden="true">—</span>
+        <p>{definition || state.state_name || 'Hypothesis unavailable'}</p>
       </div>
 
-      {definition && (
-        <div className="state-hypothesis-definition">
-          <span>Hypothesis</span>
-          <p>{definition}</p>
+      <details className="state-hypothesis-details-disclosure">
+        <summary>Doctrine and recognition logic</summary>
+        <div className="state-hypothesis-details">
+          <StateDetailRows title="Doctrine Purpose" items={state.doctrine_purpose} />
+          <StateDetailRows title="Recognition Logic" items={state.recognition_logic} />
         </div>
-      )}
-
-      <div className="state-hypothesis-details">
-        <StateDetailRows title="Doctrine Purpose" items={state.doctrine_purpose} />
-        <StateDetailRows title="Recognition Logic" items={state.recognition_logic} />
-      </div>
+      </details>
     </section>
   );
 }

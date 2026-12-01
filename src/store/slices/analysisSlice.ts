@@ -6,6 +6,7 @@ import {
   Selections, Notes, InterSelections, StrikeSelections,
   NetraOutput, WeaponPrediction, WaitSelections, RecognitionCheckpoint,
   H1Hypothesis, H1AgentTraceStep,
+  RegimeAnalysis,
 } from '../../types';
 
 interface AnalysisState {
@@ -30,6 +31,11 @@ interface AnalysisState {
   h1AgentTrace: H1AgentTraceStep[];
   isConfirmingH1: boolean;
   isGeneratingH1: boolean;
+  regimeAnalysis: RegimeAnalysis | null;
+  regimeProposal: RegimeAnalysis | null;
+  regimeAgentTrace: H1AgentTraceStep[];
+  isGeneratingRegime: boolean;
+  isConfirmingRegime: boolean;
   isPredictingWeapon: boolean;
   weaponPrediction: WeaponPrediction | null;
   imageDescription: string | null;
@@ -54,8 +60,8 @@ interface AnalysisState {
 
 const initialState: AnalysisState = {
   highestStep: 1,
-  selections: { preSessionContext: {}, htfStructure: {}, marketPulse: {}, liquidityContext: {} },
-  notes: { preSessionContext: '', htfStructure: '', marketPulse: '', liquidityContext: '', weapon: '' },
+  selections: { preSessionContext: {}, htfStructure: {}, marketRegime: {}, marketPulse: {}, liquidityContext: {}, executionObservations: {} },
+  notes: { preSessionContext: '', htfStructure: '', marketRegime: '', marketPulse: '', liquidityContext: '', weapon: '' },
   finalCommand: null,
   commandLocked: false,
   weaponLocked: false,
@@ -83,6 +89,11 @@ const initialState: AnalysisState = {
   h1AgentTrace: [],
   isConfirmingH1: false,
   isGeneratingH1: false,
+  regimeAnalysis: null,
+  regimeProposal: null,
+  regimeAgentTrace: [],
+  isGeneratingRegime: false,
+  isConfirmingRegime: false,
   isPredictingWeapon: false,
   weaponPrediction: null,
   imageDescription: null,
@@ -183,6 +194,21 @@ export const analysisSlice = createSlice({
     setIsConfirmingH1: (state, action: PayloadAction<boolean>) => {
       state.isConfirmingH1 = action.payload;
     },
+    setRegimeAnalysis: (state, action: PayloadAction<RegimeAnalysis | null>) => {
+      state.regimeAnalysis = action.payload;
+    },
+    setRegimeProposal: (state, action: PayloadAction<RegimeAnalysis | null>) => {
+      state.regimeProposal = action.payload;
+    },
+    setRegimeAgentTrace: (state, action: PayloadAction<H1AgentTraceStep[]>) => {
+      state.regimeAgentTrace = action.payload;
+    },
+    setIsGeneratingRegime: (state, action: PayloadAction<boolean>) => {
+      state.isGeneratingRegime = action.payload;
+    },
+    setIsConfirmingRegime: (state, action: PayloadAction<boolean>) => {
+      state.isConfirmingRegime = action.payload;
+    },
     setIsPredictingWeapon: (state, action: PayloadAction<boolean>) => {
       state.isPredictingWeapon = action.payload;
     },
@@ -249,6 +275,11 @@ export const {
   setH1AgentTrace,
   setIsGeneratingH1,
   setIsConfirmingH1,
+  setRegimeAnalysis,
+  setRegimeProposal,
+  setRegimeAgentTrace,
+  setIsGeneratingRegime,
+  setIsConfirmingRegime,
   setIsPredictingWeapon,
   setWeaponPrediction,
   setImageDescription,

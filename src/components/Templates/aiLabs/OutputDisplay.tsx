@@ -437,7 +437,7 @@ export function OutputDisplay({ output: rawOutput }: { output: unknown }) {
     const eligibility = String((output as Record<string, unknown>).eligibility_recommendation || 'INSUFFICIENT').toUpperCase();
     const tracedSuggestion = [...(agentTrace || [])]
       .reverse()
-      .find(step => step.agent?.toLowerCase() === 'suggestion' && contentToText(step.content).trim());
+      .find(step => ['suggestion', 'alpha generator'].includes(String(step.agent || '').toLowerCase()) && contentToText(step.content).trim());
     const text = mainText || rawModelText || collapseRepeatedText(contentToText(tracedSuggestion?.content));
     const firstLine = text.split(/\r?\n/)[0]?.trim().toUpperCase().replace(/\s+/g, '_') || '';
     const candidate = String((output as Record<string, unknown>).candidate_command || (

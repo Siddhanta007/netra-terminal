@@ -1,7 +1,7 @@
 // Redux slice — AI model selection: the available-model catalog, current pick, generation params, and system data.
 
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { loadState, saveState } from '../../utils/storage';
+import { loadState, loadUserState, persistedUserId, saveState } from '../../utils/storage';
 import { AvailableModel, ModelConfig, SysData } from '../../types';
 
 interface ModelState {
@@ -15,9 +15,9 @@ interface ModelState {
 
 const initialState: ModelState = {
   availableModels: [],
-  selectedModel: loadState('selectedModel', 'openrouter|openrouter/free'),
-  visionModel: loadState('visionModel', 'openrouter|openrouter/free'),
-  modelConfig: loadState('modelConfig', {
+  selectedModel: loadUserState(persistedUserId(), 'selectedModel', 'openrouter|openrouter/free'),
+  visionModel: loadUserState(persistedUserId(), 'visionModel', 'openrouter|openrouter/free'),
+  modelConfig: loadUserState(persistedUserId(), 'modelConfig', {
     temperature: 0.2,
     top_p: 1.0,
     max_tokens: 2048,

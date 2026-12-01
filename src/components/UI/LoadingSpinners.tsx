@@ -8,6 +8,7 @@ type PageLoadingSpinnerProps = {
 type ActionSpinnerProps = {
   label?: string;
   compact?: boolean;
+  micro?: boolean;
   showLabel?: boolean;
   className?: string;
   isGlobal?: boolean;
@@ -29,13 +30,14 @@ export function PageLoadingSpinner({ label = 'Loading Terminal', overlay = false
 export function ActionSpinner({
   label = 'Processing',
   compact = false,
+  micro = false,
   showLabel = true,
   className = '',
   isGlobal = false,
 }: ActionSpinnerProps) {
   return (
     <span
-      className={`netra-action-spinner ${compact ? 'is-compact' : ''} ${className}`}
+      className={`netra-action-spinner ${compact ? 'is-compact' : ''} ${micro ? 'is-micro' : ''} ${className}`}
       role="status"
       aria-label={label}
       data-netra-local-spinner={isGlobal ? undefined : 'true'}

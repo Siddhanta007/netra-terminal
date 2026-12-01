@@ -4,6 +4,7 @@
 import { createContext, useContext, useEffect, useCallback, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState, AppDispatch } from '../store';
+import { canonicalPagePath } from '../utils/pageRoutes';
 import {
   setHighestStep as setHighestStepAction,
   setSelections as setSelectionsAction,
@@ -37,6 +38,8 @@ import {
   setWeaponStageLog as setWeaponStageLogAction,
   setH1Hypothesis as setH1HypothesisAction,
   setH1Proposal as setH1ProposalAction,
+  setRegimeAnalysis as setRegimeAnalysisAction,
+  setRegimeProposal as setRegimeProposalAction,
 } from '../store/slices/analysisSlice';
 import {
   setAvailableModels as setAvailableModelsAction,
@@ -75,16 +78,17 @@ import { useNetraUtils } from '../hooks/useNetraUtils';
 import { useSessionManager } from '../hooks/useSessionManager';
 import { useAnalysisFlow } from '../hooks/useAnalysisFlow';
 import { useHypothesisFlow } from '../hooks/useHypothesisFlow';
+import { useRegimeFlow } from '../hooks/useRegimeFlow';
 import { useTradeLogsCrud } from '../hooks/useTradeLogsCrud';
 import { useChatPanel, type ChatThreadSummary } from '../hooks/useChatPanel';
 import { useVisionAnalysis } from '../hooks/useVisionAnalysis';
 import { useAudit } from '../hooks/useAudit';
-import { tradeCardsStorageKey } from '../features/terminal/phases/phase-10-mission-control/missionControl/helpers';
+import { tradeCardsStorageKey } from '../features/trades/helpers';
 import {
   Selections, Notes, InterSelections, StrikeSelections, SysData,
   AvailableModel, ModelConfig, TradeLog, EditFormData, Toast,
   ConfirmModal, ChatMessage, SessionInput, Session, ActiveView, AuditData,
-  NetraOutput, WeaponPrediction, RecognitionCheckpoint, H1Hypothesis, H1AgentTraceStep,
+  NetraOutput, WeaponPrediction, RecognitionCheckpoint, H1Hypothesis, H1AgentTraceStep, RegimeAnalysis,
 } from '../types';
 
 // ─── Context Value Type ───────────────────────────────────────────────────────
@@ -98,11 +102,11 @@ export interface NetraContextValue {
   setHighestStep: (v: number) => void;
   confirmStep: (step: number) => void;
   editStep: (step: number) => void;
-  confirmHypothesisH1: () => Promise<void>;
+  confirmHypothesisH1: () => Promise<boolean>;
   editHypothesisH1: (onConfirmed?: () => void) => void;
   editFinalH1Hypothesis: (onConfirmed?: () => void) => void;
   doResetStep: (step: number) => void;
-  confirmMarketPulse: () => Promise<void>;
+  confirmMarketPulse: () => Promise<boolean>;
   editMarketPulse: () => void;
   stepTimestamps: Record<string, string>;
   setStepTimestamps: (v: Record<string, string>) => void;
@@ -154,9 +158,19 @@ export interface NetraContextValue {
   setH1Hypothesis: (v: H1Hypothesis | null) => void;
   isGeneratingH1: boolean;
   isConfirmingH1: boolean;
-  triggerH1Hypothesis: () => Promise<H1Hypothesis | null>;
+  triggerH1Hypothesis: (visualContext?: string, operatorRequest?: string) => Promise<H1Hypothesis | null>;
   stopH1Hypothesis: () => void;
   confirmFinalH1Hypothesis: (draft: H1Hypothesis) => Promise<H1Hypothesis | null>;
+  regimeAnalysis: RegimeAnalysis | null;
+  regimeProposal: RegimeAnalysis | null;
+  regimeAgentTrace: H1AgentTraceStep[];
+  isGeneratingRegime: boolean;
+  isConfirmingRegime: boolean;
+  triggerRegimeAnalysis: (operatorRequest?: string) => Promise<RegimeAnalysis | null>;
+  stopRegimeAnalysis: () => void;
+  confirmFinalRegimeAnalysis: (summary: string) => Promise<RegimeAnalysis | null>;
+  confirmMarketRegime: () => Promise<boolean>;
+  editMarketRegime: () => void;
   // Session
   session: Session | null;
   setSession: (v: Session | null) => void;
@@ -177,8 +191,6 @@ export interface NetraContextValue {
   isInitializingMission: boolean;
   isLoadingSession: boolean;
   resumeSession: (log: TradeLog) => void;
-  forkSession: (log: TradeLog, newName: string) => Promise<boolean>;
-  forkCurrentSession: (phaseNum: number, newName: string, fork?: { recordKey: string; label: string; clearSelectionKeys?: string[] }) => Promise<boolean>;
   loadSessionById: (id: string) => Promise<void>;
   saveSession: (options?: { silent?: boolean; recognitionCheckpoints?: RecognitionCheckpoint[]; highestStep?: number; stepTimestamps?: Record<string, string>; clearDownstream?: boolean; clearAfter?: 'pre_session' | 'htf' | 'market_pulse' | 'decision_path' | 'pinaka_state' | 'command'; preserveH1Proposal?: boolean; reopenH2?: boolean; selectedNetraState?: Record<string, unknown> | null; liveMarketContext?: Record<string, unknown> }) => Promise<boolean>;
   resetTerminalState: () => void;
@@ -220,7 +232,7 @@ export interface NetraContextValue {
   startNewChat: (title?: string) => Promise<void>;
   renameChat: (title: string) => Promise<void>;
   summarizeNow: () => void;
-  handleSendMessage: () => void;
+  handleSendMessage: (options?: { agentIds?: string[]; packIds?: string[]; excludeTerminal?: boolean }) => Promise<void>;
   // UI state
   darkMode: boolean;
   setDarkMode: (v: boolean) => void;
@@ -244,7 +256,7 @@ export interface NetraContextValue {
   // Utilities
   showToast: (msg: string, type?: Toast['type']) => void;
   getNCSBreakdown: () => Array<{ dim: string; selection: string; raw: number; weight: number; contrib: number }>;
-  triggerNeuralSynthesis: () => void;
+  triggerNeuralSynthesis: (operatorRequest?: string) => void;
   stopSynthesis: () => void;
   triggerWeaponPrediction: (thought?: string) => Promise<Record<string, unknown> | null>;
   stopWeaponPrediction: () => void;
@@ -268,7 +280,7 @@ export interface NetraContextValue {
   setModelConfig: (v: ModelConfig) => void;
   imageDescription: string | null;
   setImageDescription: (v: string | null) => void;
-  uploadAndDescribeImage: () => void;
+  uploadAndDescribeImage: (operatorRequest?: string) => Promise<string | null>;
   isUploadingImage: boolean;
   uploadedVisionFiles: File[];
   setUploadedVisionFiles: (f: File[]) => void;
@@ -282,6 +294,8 @@ const EMPTY_SYS_DATA: SysData = {
   weapons: { strike: [], interception: [], saturation: [] },
   preSessionContext: { dimensions: [] },
   hypothesisH1: { dimensions: [] },
+  marketRegime: { dimensions: [] },
+  execution: { dimensions: [] },
   marketPulse: { dimensions: [] },
   liquidityContext: { dimensions: [] },
   strikeDimensions: [],
@@ -314,6 +328,7 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
   const session_ = useSessionManager();
   const analysis_ = useAnalysisFlow();
   const hypothesis_ = useHypothesisFlow();
+  const regime_ = useRegimeFlow();
   const logs_ = useTradeLogsCrud();
   const chat_ = useChatPanel();
   const audit_ = useAudit();
@@ -380,7 +395,7 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
   const activeSessionId = useSelector((s: RootState) => s.session.activeSessionId);
   const netraOutput = useSelector((s: RootState) => s.analysis.netraOutput);
   const [persistenceRevision, setPersistenceRevision] = useState(0);
-  const persistenceClearAfterRef = useRef<null | 'pre_session' | 'htf' | 'market_pulse'>(null);
+  const persistenceClearAfterRef = useRef<null | 'pre_session' | 'htf' | 'regime' | 'market_pulse'>(null);
   const persistencePreserveH1ProposalRef = useRef(false);
 
   useEffect(() => {
@@ -492,7 +507,7 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
   // authoritative session payload. This makes refresh show the previous H1 and
   // lets useHypothesisFlow fetch its separately stored agent trace by run_id.
   useEffect(() => {
-    if (!session || !activeSessionId || window.location.pathname !== '/mission/pinaka') return;
+    if (!session || !activeSessionId || canonicalPagePath(window.location.pathname) !== '/products/pinaka') return;
     if (activeEditLog?.id === activeSessionId) {
       restoredSessionRef.current = activeSessionId;
       return;
@@ -607,13 +622,14 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
       stepTimestamps: nextTimestamps,
     });
     if (!saved) {
-      showToast('Macro Mapping was not confirmed because MongoDB save failed', 'error');
-      return;
+      showToast('Directional Context was not confirmed because MongoDB save failed', 'error');
+      return false;
     }
     persistenceClearAfterRef.current = null;
     dispatch(setHighestStepAction(3));
     dispatch(setStepTimestampsAction(nextTimestamps));
-    showToast('Macro Mapping confirmed and saved');
+    showToast('Directional Context confirmed and saved');
+    return true;
   }, [dispatch, session_, stepTimestamps, showToast]);
 
   const editStep = useCallback((stepLevel: number) => {
@@ -626,8 +642,10 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
         nextNotes.htfStructure = '';
       }
       if (stepLevel <= 2) {
+        nextSelections.marketRegime = {};
         nextSelections.marketPulse = {};
         nextSelections.liquidityContext = {};
+        nextNotes.marketRegime = '';
         nextNotes.marketPulse = '';
         nextNotes.liquidityContext = '';
       }
@@ -656,9 +674,9 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
       dispatch(setWeaponStageLogAction([]));
       if (activeSessionId) localStorage.removeItem(tradeCardsStorageKey(activeSessionId));
       const timestampKeys = stepLevel === 1
-        ? ['preSessionContext', 'htfStructure', 'marketPulse', 'liquidityContext', 'evaluation', 'command', 'matrix', 'armory', 'control']
+        ? ['preSessionContext', 'htfStructure', 'marketRegime', 'marketPulse', 'liquidityContext', 'evaluation', 'command', 'matrix', 'armory', 'control']
         : stepLevel === 2
-          ? ['htfStructure', 'marketPulse', 'liquidityContext', 'evaluation', 'command', 'matrix', 'armory', 'control']
+          ? ['htfStructure', 'marketRegime', 'marketPulse', 'liquidityContext', 'evaluation', 'command', 'matrix', 'armory', 'control']
           : ['marketPulse', 'liquidityContext', 'evaluation', 'command', 'matrix', 'armory', 'control'];
       dispatch(setStepTimestampsAction(Object.fromEntries(Object.entries(stepTimestamps).filter(([key]) => !timestampKeys.includes(key)))));
     } else if (stepLevel === 4) {
@@ -682,18 +700,20 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
 
   const editHypothesisH1 = useCallback((onConfirmed?: () => void) => {
     dispatch(setConfirmModalAction({
-      title: 'Reopen Macro Mapping?',
-      desc: 'This intentionally invalidates H1 and every downstream Market Pulse, command, weapon, and execution decision. The previous Mongo session will not be overwritten unless you confirm.',
+      title: 'Reopen Directional Context?',
+      desc: 'This intentionally invalidates H1, Regime Detection, and every downstream Market Pulse, command, weapon, and execution decision. The previous Mongo session will not be overwritten unless you confirm.',
       confirmText: 'Reopen and clear',
       loadingText: 'Reopening workflow…',
       onConfirm: () => {
         editStep(2);
         dispatch(setH1HypothesisAction(null));
         dispatch(setH1ProposalAction(null));
+        dispatch(setRegimeAnalysisAction(null));
+        dispatch(setRegimeProposalAction(null));
         dispatch(setHighestStepAction(1));
         dispatch(setStepTimestampsAction(Object.fromEntries(
           Object.entries(stepTimestamps).filter(([key]) => ![
-            'hypothesisH1', 'preSessionContext', 'htfStructure', 'marketPulse',
+            'hypothesisH1', 'preSessionContext', 'htfStructure', 'marketRegime', 'marketPulse',
             'liquidityContext', 'evaluation', 'command', 'matrix', 'armory', 'control',
           ].includes(key)),
         )));
@@ -705,11 +725,11 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
   const editFinalH1Hypothesis = useCallback((onConfirmed?: () => void) => {
     dispatch(setConfirmModalAction({
       title: 'Edit Confirmed H1?',
-      desc: 'Changing confirmed H1 invalidates Market Pulse, H2, command, weapon, and execution data. The Maya H1 proposal will be preserved for editing.',
+      desc: 'Changing confirmed Structural Context invalidates Regime Detection, Environment Classification, command, Alpha Generation, and execution data. The MAYA structural-context proposal will be preserved for editing.',
       confirmText: 'Edit and invalidate',
       loadingText: 'Invalidating downstream state…',
       onConfirm: () => {
-        // Reopening the analyst-owned H1 keeps the Macro Mapping evidence and
+        // Reopening the analyst-owned H1 keeps the Directional Context evidence and
         // Maya proposal, but invalidates every lower-timeframe decision.
         persistenceClearAfterRef.current = 'htf';
         persistencePreserveH1ProposalRef.current = true;
@@ -719,8 +739,10 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
             ? { ...hypothesis_.h1Hypothesis, status: 'PROPOSED' }
             : null,
         ));
-        dispatch(setSelectionsAction({ ...selections, marketPulse: {}, liquidityContext: {} }));
-        dispatch(setNotesAction({ ...notes, marketPulse: '', liquidityContext: '', command: '' }));
+        dispatch(setSelectionsAction({ ...selections, marketRegime: {}, marketPulse: {}, liquidityContext: {} }));
+        dispatch(setNotesAction({ ...notes, marketRegime: '', marketPulse: '', liquidityContext: '', command: '' }));
+        dispatch(setRegimeAnalysisAction(null));
+        dispatch(setRegimeProposalAction(null));
         dispatch(setFinalCommandAction(null));
         dispatch(setNetraOutputAction(null));
         dispatch(setSelectedNetraStateAction(null));
@@ -746,12 +768,12 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
         if (activeSessionId) localStorage.removeItem(tradeCardsStorageKey(activeSessionId));
         dispatch(setStepTimestampsAction(Object.fromEntries(
           Object.entries(stepTimestamps).filter(([key]) => ![
-            'marketPulse', 'liquidityContext', 'evaluation', 'command', 'matrix', 'armory', 'control',
+            'marketRegime', 'marketPulse', 'liquidityContext', 'evaluation', 'command', 'matrix', 'armory', 'control',
           ].includes(key)),
         )));
         setPersistenceRevision(revision => revision + 1);
         onConfirmed?.();
-        showToast('Macro Mapping Hypothesis reopened — downstream data cleared');
+        showToast('Directional Context Hypothesis reopened — downstream data cleared');
       },
     }));
   }, [activeSessionId, dispatch, hypothesis_.h1Hypothesis, notes, selections, showToast, stepTimestamps]);
@@ -782,6 +804,38 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
     showToast('Step reset');
   }, [dispatch, selections, notes, showToast]);
 
+  const confirmMarketRegime = useCallback(async () => {
+    const time = new Date().toLocaleTimeString('en-IN');
+    const nextTimestamps = { ...stepTimestamps, marketRegime: time };
+    const saved = await session_.saveSession({ silent: true, stepTimestamps: nextTimestamps });
+    if (!saved) {
+      showToast('Regime Detection was not confirmed because MongoDB save failed', 'error');
+      return false;
+    }
+    dispatch(setStepTimestampsAction(nextTimestamps));
+    showToast('Regime observations confirmed and saved');
+    return true;
+  }, [dispatch, session_, stepTimestamps, showToast]);
+
+  const editMarketRegime = useCallback(() => {
+    persistenceClearAfterRef.current = 'regime';
+    dispatch(setRegimeAnalysisAction(null));
+    dispatch(setRegimeProposalAction(null));
+    dispatch(setSelectionsAction({ ...selections, marketRegime: {}, marketPulse: {}, liquidityContext: {} }));
+    dispatch(setNotesAction({ ...notes, marketRegime: '', marketPulse: '', liquidityContext: '', command: '' }));
+    dispatch(setStepTimestampsAction(Object.fromEntries(
+      Object.entries(stepTimestamps).filter(([key]) => ![
+        'marketRegime', 'marketPulse', 'liquidityContext', 'evaluation', 'command', 'matrix', 'armory', 'control',
+      ].includes(key)),
+    )));
+    dispatch(setFinalCommandAction(null));
+    dispatch(setNetraOutputAction(null));
+    dispatch(setSelectedNetraStateAction(null));
+    dispatch(setRecognitionCheckpointsAction([]));
+    setPersistenceRevision(revision => revision + 1);
+    showToast('Regime Detection reopened — downstream data cleared', 'warning');
+  }, [dispatch, notes, selections, showToast, stepTimestamps]);
+
   const confirmMarketPulse = useCallback(async () => {
     const time = new Date().toLocaleTimeString('en-IN');
     const nextTimestamps = {
@@ -796,12 +850,13 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
     });
     if (!saved) {
       showToast('Market Pulse was not confirmed because MongoDB save failed', 'error');
-      return;
+      return false;
     }
     persistenceClearAfterRef.current = null;
     dispatch(setHighestStepAction(4));
     dispatch(setStepTimestampsAction(nextTimestamps));
     showToast('Market Pulse confirmed and saved');
+    return true;
   }, [dispatch, session_, stepTimestamps, showToast]);
 
   const editMarketPulse = useCallback(() => {
@@ -829,7 +884,7 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
     highestStep,
     setHighestStep: (v) => dispatch(setHighestStepAction(v)),
     confirmStep, editStep, confirmHypothesisH1, editHypothesisH1, editFinalH1Hypothesis,
-    doResetStep, confirmMarketPulse, editMarketPulse,
+    doResetStep, confirmMarketRegime, editMarketRegime, confirmMarketPulse, editMarketPulse,
     stepTimestamps,
     setStepTimestamps: (v) => dispatch(setStepTimestampsAction(v)),
     // Selections
@@ -872,6 +927,14 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
     triggerH1Hypothesis: hypothesis_.triggerH1Hypothesis,
     stopH1Hypothesis: hypothesis_.stopH1Hypothesis,
     confirmFinalH1Hypothesis: hypothesis_.confirmH1Hypothesis,
+    regimeAnalysis: regime_.regimeAnalysis,
+    regimeProposal: regime_.regimeProposal,
+    regimeAgentTrace: regime_.regimeAgentTrace,
+    isGeneratingRegime: regime_.isGeneratingRegime,
+    isConfirmingRegime: regime_.isConfirmingRegime,
+    triggerRegimeAnalysis: regime_.triggerRegimeAnalysis,
+    stopRegimeAnalysis: regime_.stopRegimeAnalysis,
+    confirmFinalRegimeAnalysis: regime_.confirmFinalRegimeAnalysis,
     // Session
     session: session_.session,
     setSession: session_.setSession,
@@ -892,8 +955,6 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
     isInitializingMission: session_.isInitializingMission,
     isLoadingSession: session_.isLoadingSession,
     resumeSession: session_.resumeSession,
-    forkSession: session_.forkSession,
-    forkCurrentSession: session_.forkCurrentSession,
     loadSessionById: session_.loadSessionById,
     saveSession: session_.saveSession,
     resetTerminalState: session_.resetTerminalState,

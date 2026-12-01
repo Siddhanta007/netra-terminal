@@ -44,6 +44,10 @@ export const uiSlice = createSlice({
     setDarkMode: (state, action: PayloadAction<boolean>) => {
       state.darkMode = action.payload;
     },
+    // Route appearance is transient; it must not overwrite the saved preference.
+    setRouteDarkMode: (state, action: PayloadAction<boolean>) => {
+      state.darkMode = action.payload;
+    },
     setActiveView: (state, action: PayloadAction<ActiveView>) => {
       state.activeView = action.payload;
     },
@@ -74,6 +78,7 @@ export const uiSlice = createSlice({
 
 export const {
   setDarkMode,
+  setRouteDarkMode,
   setActiveView,
   setProfileOpen,
   setMobileMenuOpen,

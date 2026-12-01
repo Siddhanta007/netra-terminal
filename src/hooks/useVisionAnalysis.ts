@@ -4,7 +4,6 @@ import { useState, useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState, AppDispatch } from '../store';
 import { setIsUploadingImage, setImageDescription } from '../store/slices/analysisSlice';
-import { appendChatMessage } from '../store/slices/chatSlice';
 import { API_BASE } from '../utils/constants';
 import { useNetraUtils } from './useNetraUtils';
 import { waitForNextPaint } from '../utils/waitForNextPaint';
@@ -18,15 +17,17 @@ export function useVisionAnalysis(uploadedVisionFiles: File[], setUploadedVision
   const imageDescription = useSelector((s: RootState) => s.analysis.imageDescription);
   const modelConfig = useSelector((s: RootState) => s.model.modelConfig);
 
-  const uploadAndDescribeImage = useCallback(async () => {
-    if (uploadedVisionFiles.length === 0) return;
+  const uploadAndDescribeImage = useCallback(async (operatorRequest?: string): Promise<string | null> => {
+    const imageFiles = uploadedVisionFiles.filter(file => file.type.startsWith('image/'));
+    if (imageFiles.length === 0) return null;
     dispatch(setIsUploadingImage(true));
 
     const controller = new AbortController();
     setVisionAbortController(controller);
 
     const formData = new FormData();
-    uploadedVisionFiles.forEach((file) => formData.append('files', file));
+    imageFiles.forEach((file) => formData.append('files', file));
+    if (operatorRequest?.trim()) formData.append('operator_request', operatorRequest.trim());
 
     const { provider: providerVal, model_id: modelIdVal } = getActiveVisionModel();
     formData.append('provider', providerVal);
@@ -46,13 +47,15 @@ export function useVisionAnalysis(uploadedVisionFiles: File[], setUploadedVision
       if (description) {
         dispatch(setImageDescription(description));
         showToast('Visual Analysis Cached', 'success');
-        dispatch(appendChatMessage({ role: 'ai', text: `**Visual Analysis Cached:**\n\n${description}` }));
+        return description;
       } else {
         showToast(envelope?.error || 'Failed to analyze image', 'error');
+        return null;
       }
     } catch (err) {
       const e = err as Error;
       if (e.name !== 'AbortError') showToast('Connection failed', 'error');
+      return null;
     } finally {
       dispatch(setIsUploadingImage(false));
       setVisionAbortController(null);

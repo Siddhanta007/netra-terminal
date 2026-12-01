@@ -1,6 +1,6 @@
 // Hook — the Maya chat panel: send/stream messages, manage history, sources, and vision attachments.
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState, AppDispatch } from '../store';
 import {
@@ -201,7 +201,7 @@ export function useChatPanel() {
       });
       const data = await res.json() as { summarized?: boolean; dropped?: number; reason?: string };
       if (data?.summarized) {
-        // Reload the now-compacted thread so the UI reflects the trimmed history
+        // Reload the full transcript; compaction changes model memory, not chat history.
         const t = await fetch(`${API_BASE}/api/chat/${encodeURIComponent(chatId)}`, { headers: getAuthHeaders() })
           .then(r => (r.ok ? r.json() : null));
         if (t?.messages) dispatch(setChatHistory(t.messages));
@@ -216,11 +216,13 @@ export function useChatPanel() {
     }
   }, [chatId, isAiLoading, dispatch, getActiveModel, getAuthHeaders, modelConfig, showToast]);
 
-  const handleSendMessage = useCallback(async () => {
-    if (!chatInput.trim() || isAiLoading) return;
+  const sendInFlight = useRef(false);
+  const handleSendMessage = useCallback(async (options?: { agentIds?: string[]; packIds?: string[]; excludeTerminal?: boolean }) => {
+    if (!chatInput.trim() || isAiLoading || sendInFlight.current) return;
     if (!checkGuestLimit()) { showToast('Guest limit reached — sign in to continue', 'error'); return; }
 
-    const userMsg = { role: 'user' as const, text: chatInput };
+    sendInFlight.current = true;
+    const userMsg = { role: 'user' as const, text: chatInput, ts: new Date().toISOString() };
     dispatch(appendChatMessage(userMsg));
     dispatch(setChatInput(''));
     dispatch(setIsAiLoading(true));
@@ -248,9 +250,12 @@ export function useChatPanel() {
     }
 
     try {
-      // Send identity only. The backend rebuilds the same compact, data.json-driven
+      // Send identity only. The backend rebuilds the same compact, domain-schema-driven
       // agent context used by the H1/H2 workflows from the persisted terminal.
-      const contextObj = sources.includes('terminal') ? {
+      // Functional packs own their retrieval policy. Old persisted source toggles
+      // must not silently invoke extra tools in the new standalone Maya interface.
+      const selectedSources = options?.packIds ? [] : options?.excludeTerminal ? sources.filter(source => source !== 'terminal') : sources;
+      const contextObj = selectedSources.includes('terminal') ? {
         session_id: activeSessionId || activeEditLog?.id || null,
         asset: session?.assetName || activeEditLog?.phase1?.asset_ticker || '',
       } : null;
@@ -263,7 +268,9 @@ export function useChatPanel() {
           chat_id: chatId,
           user_id: session?.userName || 'Unknown',
           message: userMsg.text,
-          sources,
+          sources: selectedSources,
+          agent_ids: options?.agentIds || [],
+          pack_ids: options?.packIds || [],
           context_data: contextObj,
           provider: providerVal,
           llm_config: { ...modelConfig, model_id: modelIdVal },
@@ -272,8 +279,8 @@ export function useChatPanel() {
         }),
       });
 
-      if (!response.ok) throw new Error('Neural Link Timeout');
-      const envelope = await response.json() as { data?: { text: string }; text?: string; chat_id?: string };
+      const envelope = await response.json() as { status?: string; error?: string; detail?: string; data?: { text: string; agents_invoked?: string[]; reasoning_steps?: ChatMessage['reasoning_steps']; evidence?: Record<string, unknown> }; text?: string; chat_id?: string };
+      if (!response.ok || envelope.status === 'error') throw new Error(envelope.error || envelope.detail || 'Maya could not respond. Please retry.');
 
       // Persist the server-assigned thread id (first message of a new thread)
       if (envelope?.chat_id && envelope.chat_id !== chatId) {
@@ -282,13 +289,15 @@ export function useChatPanel() {
       }
 
       const text = envelope?.data?.text ?? envelope?.text ?? 'No response';
-      dispatch(appendChatMessage({ role: 'ai', text }));
+      dispatch(appendChatMessage({ role: 'ai', text, ts: new Date().toISOString(), agents_invoked: envelope.data?.agents_invoked, reasoning_steps: envelope.data?.reasoning_steps, evidence: envelope.data?.evidence }));
       markGuestAiUsed();
       setUploadedVisionFiles([]);
-    } catch {
-      showToast('NETRA Neural Link Interrupted', 'error');
-      dispatch(appendChatMessage({ role: 'ai', text: 'Protocol error: My neural link was interrupted. Please retry.' }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Maya could not respond. Please retry.';
+      showToast(message, 'error');
+      dispatch(appendChatMessage({ role: 'ai', text: message }));
     } finally {
+      sendInFlight.current = false;
       dispatch(setIsAiLoading(false));
     }
   }, [chatInput, isAiLoading, uploadedVisionFiles, sources, chatId, session, activeSessionId, activeEditLog, modelConfig, dispatch, getActiveModel, getAuthHeaders, showToast, checkGuestLimit, markGuestAiUsed]);

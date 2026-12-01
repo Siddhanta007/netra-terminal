@@ -10,6 +10,18 @@ export default defineConfig({
       '@': '/src',
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          router: ['react-router-dom'],
+          state: ['@reduxjs/toolkit', 'react-redux'],
+          markdown: ['react-markdown'],
+        },
+      },
+    },
+  },
   server: {
     proxy: {
       '/api': {

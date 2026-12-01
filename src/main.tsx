@@ -10,6 +10,8 @@ import App from './App';
 import { NetraProvider } from './context/NetraContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import store from './store';
+import { WorkspaceBootstrap } from './components/Auth/WorkspaceBootstrap';
+import './components/UI/ui-consistency.css';
 
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('Root element not found');
@@ -21,6 +23,7 @@ createRoot(rootEl).render(
         <Provider store={store}>
           <BrowserRouter>
             <NetraProvider>
+              <WorkspaceBootstrap />
               <App />
             </NetraProvider>
           </BrowserRouter>

@@ -5,6 +5,7 @@ import { useNetra } from '../../context/NetraContext';
 import { GoogleLogin, CredentialResponse } from '@react-oauth/google';
 import { API_BASE } from '../../utils/constants';
 import { PageGraphics } from '../UI/PageGraphics';
+import { setAccessToken } from '../../utils/authToken';
 
 const PAGE_BG = '#edf0f6';
 const CARD_BG = '#ffffff';
@@ -28,6 +29,7 @@ export default function Login() {
     try {
       const response = await fetch(`${API_BASE}/api/login`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: 'demo', password: 'demopassword' }),
       });
@@ -45,7 +47,7 @@ export default function Login() {
         access_token: string;
         detail?: string;
       };
-      if (response.ok && data.access_token) {
+      if (response.ok && data.user) {
         const sessObj = {
           userName: data.user,
           assetName: null,
@@ -60,7 +62,7 @@ export default function Login() {
           allowedPages: data.allowed_pages,
           allowedTeams: data.allowed_teams || [],
         };
-        localStorage.setItem('netra_token', data.access_token);
+        if (data.access_token) setAccessToken(data.access_token);
         localStorage.setItem('netra_session', JSON.stringify(sessObj));
         window.location.href = '/home';
       } else {
@@ -77,6 +79,7 @@ export default function Login() {
     try {
       const response = await fetch(`${API_BASE}/api/auth/google`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token }),
       });
@@ -94,8 +97,8 @@ export default function Login() {
         allowed_teams?: string[];
         detail?: string;
       };
-      if (response.ok && data.access_token) {
-        localStorage.setItem('netra_token', data.access_token);
+      if (response.ok && data.user) {
+        if (data.access_token) setAccessToken(data.access_token);
         localStorage.setItem('netra_session', JSON.stringify({
           userName: data.user || 'Operator',
           assetName: null,

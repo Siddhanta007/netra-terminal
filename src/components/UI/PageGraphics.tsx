@@ -146,7 +146,7 @@ function TriangleTile({
   return <polygon points={triPoints(cx, cy, r, flip)} stroke={color} strokeOpacity={opacity} strokeWidth={width} fill={fill} />;
 }
 
-function HexMarket({ accent = BLUE }: { accent?: string }) {
+function HexMarket({ accent = BLUE, whiteAccents = true }: { accent?: string; whiteAccents?: boolean }) {
   const topHexes = [
     [210, 44, 74, ICE], [338, 44, 74, SKY], [466, 44, 74, PLUM],
     [594, 44, 74, ICE], [274, 154, 74, AMBER_SOFT], [402, 154, 74, '#ffffff'],
@@ -162,16 +162,16 @@ function HexMarket({ accent = BLUE }: { accent?: string }) {
   return (
     <>
       <CornerSvg corner="tr" viewBox="0 0 760 420" width="min(880px, 58vw)">
-        {topHexes.map(([cx, cy, r, color], i) => (
-          <HexTile key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} color={color} opacity={color === '#ffffff' ? 0.92 : 0.62} width={5} />
+        {topHexes.filter(([, , , color]) => whiteAccents || color !== '#ffffff').map(([cx, cy, r, color]) => (
+          <HexTile key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} color={!whiteAccents && color === ICE ? ICE_DEEP : color} opacity={color === '#ffffff' ? 0.92 : 0.62} width={5} />
         ))}
-        <path d="M160 208H316L388 82H542L620 218" stroke="#ffffff" strokeOpacity="0.88" strokeWidth="8" />
+        {whiteAccents && <path d="M160 208H316L388 82H542L620 218" stroke="#ffffff" strokeOpacity="0.88" strokeWidth="8" />}
         <path d="M84 102L210 320H466L656 210" stroke={GRAD_A} strokeOpacity="0.62" strokeWidth="10" />
         <HexTile cx={466} cy={264} r={74} color={GRAD_A} opacity={0.76} width={7} />
       </CornerSvg>
       <CornerSvg corner="bl" viewBox="0 0 560 420" width="min(720px, 48vw)">
-        {bottomHexes.map(([cx, cy, r, color]) => (
-          <HexTile key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} color={color} opacity={color === '#ffffff' ? 0.8 : 0.56} width={5} />
+        {bottomHexes.filter(([, , , color]) => whiteAccents || color !== '#ffffff').map(([cx, cy, r, color]) => (
+          <HexTile key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} color={!whiteAccents && color === ICE ? ICE_DEEP : color} opacity={color === '#ffffff' ? 0.8 : 0.56} width={5} />
         ))}
         <path d="M0 384H184L270 214L450 214" stroke={GRAD_C} strokeOpacity="0.5" strokeWidth="10" />
         <path d="M30 104H206L334 324" stroke={GRAD_A} strokeOpacity="0.42" strokeWidth="9" />
@@ -215,26 +215,29 @@ function TriangleMarket({ accent = ORANGE }: { accent?: string }) {
 }
 
 function RectMarket({ accent = BLUE, secondary = VIOLET }: { accent?: string; secondary?: string }) {
-  const segments = [
-    ['M210 50h74v34h-38v34h92v34h-70v34h120v34h-54v34h142', SKY, 0.5, 12],
-    ['M382 24h120v34h-42v34h86v34h-30v34h72v34h-116v34h46', GRAD_B, 0.72, 14],
-    ['M548 76h88v34h-34v34h82v34h-66v34h42v34h-112', SLATE_SOFT, 0.56, 12],
-    ['M300 338h96v-42h92v-48h78v-42h94', ROSE_SOFT, 0.54, 11],
-  ] as const;
   return (
     <>
-      <CornerSvg corner="tr" viewBox="0 0 760 420" width="min(880px, 58vw)">
-        {segments.map(([d, color, opacity, width]) => (
-          <path key={d} d={d} stroke={color} strokeOpacity={opacity} strokeWidth={width} />
-        ))}
-        <path d="M238 328h104v-40h76v-42h112v46h74" stroke={GRAD_A} strokeOpacity="0.58" strokeWidth="13" />
-        <path d="M168 246h86v-42h74v-34h70" stroke={AMBER_SOFT} strokeOpacity="0.66" strokeWidth="10" />
+      <CornerSvg corner="tr" viewBox="0 0 760 620" width="min(920px, 60vw)">
+        {/* Interlocking allocation frames give Portfolio its own geometric identity. */}
+        <rect x="430" y="-52" width="268" height="244" stroke={accent} strokeOpacity=".36" strokeWidth="10" />
+        <rect x="542" y="94" width="264" height="324" stroke={secondary} strokeOpacity=".29" strokeWidth="8" />
+        <rect x="358" y="248" width="246" height="176" stroke={accent} strokeOpacity=".30" strokeWidth="8" />
+        <rect x="640" y="340" width="170" height="216" stroke={SLATE_SOFT} strokeOpacity=".56" strokeWidth="10" />
+        <rect x="472" y="-14" width="184" height="164" stroke={accent} strokeOpacity=".17" strokeWidth="2" />
+        <path d="M300 66h80v142h112v250h226" stroke={accent} strokeOpacity=".20" strokeWidth="2" />
+        <path d="M414 424v76h158v100" stroke={secondary} strokeOpacity=".34" strokeWidth="6" />
+        <rect x="349" y="239" width="18" height="18" fill={accent} fillOpacity=".50" />
+        <rect x="689" y="183" width="18" height="18" fill={secondary} fillOpacity=".40" />
+        <rect x="562" y="490" width="20" height="20" fill={accent} fillOpacity=".38" />
       </CornerSvg>
-      <CornerSvg corner="bl" viewBox="0 0 520 420" width="min(620px, 44vw)">
-        <path d="M0 340h92v-44h60v-52h66v-72h86v-54h70" stroke={SKY} strokeOpacity="0.46" strokeWidth="13" />
-        <path d="M62 388h86v-46h92v-42h76v-60" stroke={GRAD_B} strokeOpacity="0.74" strokeWidth="13" />
-        <path d="M0 280h120v-42h90v-50" stroke={GRAD_A} strokeOpacity="0.54" strokeWidth="11" />
-        <path d="M138 108h86v46h78v42h84" stroke={PLUM} strokeOpacity="0.38" strokeWidth="10" />
+      <CornerSvg corner="bl" viewBox="0 0 520 480" width="min(640px, 44vw)">
+        <rect x="-72" y="136" width="212" height="244" stroke={accent} strokeOpacity=".32" strokeWidth="9" />
+        <rect x="62" y="286" width="242" height="220" stroke={secondary} strokeOpacity=".29" strokeWidth="8" />
+        <rect x="192" y="366" width="194" height="150" stroke={accent} strokeOpacity=".30" strokeWidth="7" />
+        <rect x="-34" y="174" width="136" height="168" stroke={accent} strokeOpacity=".18" strokeWidth="2" />
+        <path d="M0 94h186v142h164v164h128" stroke={accent} strokeOpacity=".23" strokeWidth="2" />
+        <rect x="131" y="127" width="18" height="18" fill={accent} fillOpacity=".44" />
+        <rect x="295" y="277" width="18" height="18" fill={secondary} fillOpacity=".38" />
       </CornerSvg>
     </>
   );
@@ -323,8 +326,8 @@ function ModelGraphic({ accent = BLUE, alternate = false }: { accent?: string; a
   return alternate ? <TriangleMarket accent={accent || ORANGE} /> : <RouteMesh accent={accent} secondary={PLUM} />;
 }
 
-function PortfolioGraphic() {
-  return <RectMarket accent={ORANGE} secondary={STEEL} />;
+function PortfolioGraphic({ accent = '#aa9764' }: { accent?: string }) {
+  return <RectMarket accent={accent} secondary={STEEL} />;
 }
 
 function ProfileGraphic({ accent = BLUE }: { accent?: string }) {
@@ -337,7 +340,8 @@ function AuthGraphic() {
 
 export function PageGraphics({ variant = 'home', accent = BLUE, opacity = 1 }: Props) {
   const content =
-    variant === 'portfolio' ? <PortfolioGraphic /> :
+    variant === 'home' ? <HexMarket accent={accent} whiteAccents={false} /> :
+    variant === 'portfolio' ? <PortfolioGraphic accent={accent} /> :
     variant === 'profile' ? <ProfileGraphic accent={accent} /> :
     variant === 'auth' ? <AuthGraphic /> :
     variant === 'model-pinaka' ? <ModelGraphic accent={accent} /> :

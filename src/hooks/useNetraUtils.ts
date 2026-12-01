@@ -5,6 +5,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { RootState, AppDispatch } from '../store';
 import { setToast as setToastAction } from '../store/slices/uiSlice';
 import { ToastType } from '../types';
+import { getAccessToken } from '../utils/authToken';
 
 const GUEST_AI_KEY = 'netra_guest_ai_count';
 const GUEST_AI_LIMIT = 5;
@@ -16,15 +17,18 @@ export function useNetraUtils() {
   const session = useSelector((s: RootState) => s.session.session);
   const getAuthHeaders = useCallback((extraHeaders: Record<string, string> = {}): Record<string, string> => {
     const headers: Record<string, string> = { ...extraHeaders };
-    const netraToken = localStorage.getItem('netra_token');
+    const netraToken = getAccessToken();
 
     if (netraToken) {
       headers['Authorization'] = `Bearer ${netraToken}`;
     }
 
-    if (session) {
-      headers['x-user'] = session.userName;
+    // Local hot-reload sessions may predate the HttpOnly-cookie migration.
+    // The backend accepts this compatibility identity only outside production.
+    if (import.meta.env.DEV && !netraToken && session?.userName) {
+      headers['X-User'] = session.userName;
     }
+
     return headers;
   }, [session]);
 

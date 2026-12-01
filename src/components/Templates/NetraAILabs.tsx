@@ -1,9 +1,10 @@
-// NetraAILabs — the shared 'Maya AI Labs' box. Model + generation controls on the right,
-// streamed agent output (command, plan, reasoning, agent trace) on the left. Reused by every AI phase.
+// NetraAILabs — the shared Maya workflow surface. Analyst-first workflows use a
+// vertical author → review → decision sequence; utility agents retain the compact split view.
 //
 // The presentational pieces live in ./aiLabs/ (output renderer, loading animation, slider).
 
 import { useState, ReactNode, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNetra } from '../../context/NetraContext';
 import { setSelectedModel, setModelConfig } from '../../store/slices/modelSlice';
@@ -30,6 +31,8 @@ interface NetraAILabsProps {
   showActions?: boolean;
   bottomPanel?: ReactNode;
   controlPanelTop?: ReactNode;
+  initialHypothesisTarget?: string;
+  externalHypothesis?: boolean;
 }
 
 export default function NetraAILabs({
@@ -46,8 +49,22 @@ export default function NetraAILabs({
   showActions = true,
   bottomPanel,
   controlPanelTop,
+  initialHypothesisTarget,
+  externalHypothesis = false,
   phaseId = 'maya',
 }: NetraAILabsProps) {
+  const [hypothesisTarget, setHypothesisTarget] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!initialHypothesisTarget) { setHypothesisTarget(null); return; }
+    const syncTarget = () => {
+      const target = document.getElementById(initialHypothesisTarget);
+      setHypothesisTarget(current => current === target ? current : target);
+    };
+    syncTarget();
+    const observer = new MutationObserver(syncTarget);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [initialHypothesisTarget]);
   const dispatch = useDispatch<AppDispatch>();
   const [previews, setPreviews] = useState<string[]>([]);
   const [paramsOpen, setParamsOpen] = useState(false);   // collapse the sliders by default to save space
@@ -70,8 +87,8 @@ export default function NetraAILabs({
   // keeps the full list. Free/preview/tiny/reasoning models are filtered out.
   const agentModels = AVAILABLE_MODELS;
 
-  // Never let an agent run on a non-capable model: if the shared selection is
-  // something the chat box picked (e.g. a free model), snap it to a capable one.
+  // Keep the shared model selection valid for the currently available catalog.
+  // Agent outputs use labelled plain text and do not require JSON-capable models.
   useEffect(() => {
     if (agentModels.length && !agentModels.some(m => m.id === selectedModel)) {
       dispatch(setSelectedModel(agentModels[0].id));
@@ -103,7 +120,7 @@ export default function NetraAILabs({
   const leftBody = (() => {
     if (isEvaluating) return <TerminalScroller />;
     if (customStatus) return (
-      <div style={{ flex: 1, overflowY: 'auto', padding: '10px 8px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
         {customStatus}
       </div>
     );
@@ -122,6 +139,95 @@ export default function NetraAILabs({
       </div>
     );
   })();
+
+  const initialInput = (
+    <section className="maya-flow-section maya-flow-input">
+          <div className="maya-flow-section-heading">
+            <span>01</span>
+            <strong>Initial Hypothesis</strong>
+          </div>
+          {controlPanelTop}
+        </section>
+  );
+
+  if (controlPanelTop) {
+    return (
+      <div data-loading-owner="local" className="maya-flow-console fade-up">
+        {!externalHypothesis && (hypothesisTarget ? createPortal(initialInput, hypothesisTarget) : initialInput)}
+
+        <section className="maya-flow-section maya-flow-review">
+          <div className="maya-flow-section-heading">
+            <span>02</span>
+            <strong>Maya Review</strong>
+            <em className={`is-${runTiming.status}`}>
+              {isEvaluating ? 'Processing' : output != null ? 'Review Complete' : 'Awaiting Hypothesis'}
+            </em>
+          </div>
+
+          {!externalHypothesis && !hypothesisTarget && <>
+          <div className="maya-flow-controls">
+            <strong className="maya-flow-wordmark">MAYA</strong>
+            <label className="maya-flow-model">
+              <span>Model</span>
+              <select value={selectedModel} onChange={event => dispatch(setSelectedModel(event.target.value))}>
+                {agentModels.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
+              </select>
+            </label>
+
+            <button type="button" className={`maya-flow-parameters ${paramsOpen ? 'is-open' : ''}`} onClick={() => setParamsOpen(value => !value)}>
+              <span>Parameters</span>
+              <strong style={{ color: tColor }}>{modelConfig.temperature.toFixed(2)}</strong>
+              <b style={{ color: fColor }}>· {freqVal.toFixed(1)}</b>
+              <span aria-hidden="true">⌄</span>
+            </button>
+
+            {isVisionSupported && <span className="maya-flow-capability">● Vision</span>}
+            <div className="maya-flow-controls-spacer" />
+
+            {showActions && (
+              <button
+                type="button"
+                onClick={isEvaluating ? onStop : onAnalyse}
+                disabled={!isEvaluating && executeDisabled}
+                title={!isEvaluating ? analyseDisabledReason : undefined}
+                className={`${isEvaluating ? 'btn-reset' : 'btn-confirm'} maya-flow-run`}
+              >
+                {isEvaluating ? 'Abort' : output != null ? 'Run Again' : 'Run Maya'}
+              </button>
+            )}
+          </div>
+
+          {paramsOpen && (
+            <div className="maya-flow-parameter-panel">
+              <SliderRow
+                label="INFERENCE TEMP" value={modelConfig.temperature}
+                min={0} max={1} step={0.05} pct={tempPct} trackColor={tColor}
+                onChange={value => dispatch(setModelConfig({ ...modelConfig, temperature: value }))}
+              />
+              <SliderRow
+                label="FREQ PENALTY" value={freqVal}
+                min={0} max={2} step={0.1} pct={freqPct} trackColor={fColor}
+                onChange={value => dispatch(setModelConfig({ ...modelConfig, frequency_penalty: value }))}
+              />
+            </div>
+          )}
+
+          </>}
+          <div className="maya-flow-output-body">{leftBody}</div>
+        </section>
+
+        {bottomPanel && (
+          <section className="maya-flow-section maya-flow-final">
+            <div className="maya-flow-section-heading">
+              <span>03</span>
+              <strong>Final Hypothesis</strong>
+            </div>
+            {bottomPanel}
+          </section>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div data-loading-owner="local" className="fade-up" style={bottomPanel ? { overflow: 'hidden', border: '1px solid rgba(255,255,255,0.09)', background: '#05080d' } : undefined}>

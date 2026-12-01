@@ -46,8 +46,8 @@ export default function MayaHypothesisPanel({
   confirmLabel = 'Confirm',
 }: MayaHypothesisPanelProps) {
   return (
-    <section style={{ padding: '18px 20px 16px', background: 'linear-gradient(180deg, rgba(12,17,27,0.98), rgba(6,9,15,0.98))' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 13 }}>
+    <section className="maya-hypothesis-panel">
+      <div className="maya-hypothesis-heading">
         {phaseLabel && (
           <span style={{ color: 'var(--accent)', font: `900 7px ${MONO}`, letterSpacing: '0.2em' }}>{phaseLabel}</span>
         )}
@@ -58,26 +58,18 @@ export default function MayaHypothesisPanel({
         )}
       </div>
 
-      <label style={{ display: 'grid', gap: 7, minWidth: 0 }}>
-        <span style={{ color: 'rgba(203,213,225,0.42)', font: `800 7px ${MONO}`, letterSpacing: '0.15em', textTransform: 'uppercase' }}>{fieldLabel}</span>
-        <textarea
-          rows={4}
-          value={value}
-          disabled={!editing || awaiting}
-          onChange={event => onChange(event.target.value)}
-          placeholder={awaiting ? 'Awaiting Maya proposal…' : placeholder}
-          style={{
-            width: '100%', minHeight: 96, resize: 'vertical', outline: 'none',
-            border: `1px solid ${editing && !awaiting ? 'rgba(65,105,225,0.28)' : 'rgba(255,255,255,0.075)'}`,
-            background: editing && !awaiting ? 'rgba(65,105,225,0.035)' : 'rgba(0,0,0,0.16)',
-            color: 'rgba(241,245,249,0.9)', padding: '13px 14px',
-            font: `500 11px/1.7 ${MONO}`, opacity: awaiting ? 0.48 : 1,
-            transition: 'border-color 150ms ease, background 150ms ease',
-          }}
-        />
-      </label>
-
-      <div className="terminal-action-bar" style={{ marginTop: 13, paddingTop: 13 }}>
+      <div className="terminal-action-bar maya-hypothesis-action-bar">
+        <label className="maya-hypothesis-field">
+          <span>{fieldLabel}</span>
+          <textarea
+            rows={3}
+            value={value}
+            disabled={!editing || awaiting}
+            onChange={event => onChange(event.target.value)}
+            placeholder={awaiting ? 'Awaiting Maya proposal…' : placeholder}
+            className="terminal-note"
+          />
+        </label>
         <div className="terminal-action-buttons">
           <button type="button" className="btn-edit w-24" disabled={editDisabled} onClick={onEdit}>{editLabel}</button>
           <button type="button" className="btn-reset w-24" disabled={resetDisabled} onClick={onReset}>{resetLabel}</button>

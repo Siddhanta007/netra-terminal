@@ -16,15 +16,18 @@ export interface Session {
 }
 
 export interface Selections {
-  preSessionContext: Record<string, string>;
-  htfStructure: Record<string, string>;
-  marketPulse: Record<string, string>;
-  liquidityContext: Record<string, string>;
+  [key: string]: Record<string, unknown> | undefined;
+  preSessionContext: Record<string, unknown>;
+  htfStructure: Record<string, unknown>;
+  marketRegime: Record<string, unknown>;
+  marketPulse: Record<string, unknown>;
+  liquidityContext: Record<string, unknown>;
 }
 
 export interface Notes {
   preSessionContext: string;
   htfStructure: string;
+  marketRegime?: string;
   marketPulse: string;
   liquidityContext: string;
   weapon?: string;
@@ -171,6 +174,22 @@ export interface H1AgentTraceStep {
   content: string;
 }
 
+export interface RegimeAnalysis {
+  analysis_id: string;
+  status: 'PROPOSED' | 'CONFIRMED' | 'INSUFFICIENT';
+  summary: string;
+  htf_regime?: Record<string, string>;
+  mtf_regime?: Record<string, string>;
+  transition_risk?: string;
+  evidence_alignment?: string[];
+  missing_evidence?: string[];
+  confidence?: { score?: number; band?: string };
+  created_at?: string;
+  confirmed_at?: string;
+  confirmed_by?: string;
+  [key: string]: unknown;
+}
+
 export interface H1Hypothesis {
   protocol_version: 'MAYA_HYPOTHESIS_V1';
   hypothesis_id: string;
@@ -178,6 +197,13 @@ export interface H1Hypothesis {
   revision: number;
   level: 'H1';
   status: 'PROPOSED' | 'CONFLICTED' | 'INSUFFICIENT' | 'INCOMPLETE' | 'CONFIRMED';
+  summary?: string;
+  assessment?: {
+    verdict: 'VALIDATED' | 'INVALIDATED' | 'REVISED' | 'NEEDS_MORE_EVIDENCE';
+    analyst_hypothesis: string;
+    formalized_hypothesis: string;
+    replacement_hypothesis: string;
+  };
   claim: string;
   structural_view: { direction: string; condition: string };
   objective: { identity: string; condition: string };
@@ -305,6 +331,8 @@ export interface SessionState {
   auditData: AuditData | null;
   hypothesisH1?: H1Hypothesis | null;
   hypothesisH1Proposal?: H1Hypothesis | null;
+  regimeAnalysis?: RegimeAnalysis | null;
+  regimeProposal?: RegimeAnalysis | null;
 }
 
 // ─── New phase-structured trade log ──────────────────────────────────────────
@@ -338,7 +366,30 @@ export interface TradePhase10 extends AuditData { execution_rating?: number; les
 
 export interface TradeLog {
   id: string;
+  schema_version?: string;
   state_revision?: number;
+  session_summary?: {
+    schema_version: string;
+    state_revision: number;
+    updated_at?: string;
+    saved_record_count: number;
+    strategy_count: number;
+    live_event_count: number;
+    draft_trade_count: number;
+    committed_trade_count: number;
+    maya_event_count: number;
+  };
+  component_state?: {
+    schema_version: number;
+    components: Record<string, {
+      group_id: string;
+      schema_version: number;
+      value: unknown;
+      updated_at?: string;
+      inherited_from_trade_id?: string;
+    }>;
+  };
+  ai_state?: Partial<Record<'context' | 'regime' | 'environment' | 'alpha', Record<string, unknown>>>;
   name: string;
   username?: string;
   created_by?: string;
@@ -425,6 +476,10 @@ export interface ConfirmModal {
 export interface ChatMessage {
   role: 'user' | 'ai';
   text: string;
+  ts?: string;
+  agents_invoked?: string[];
+  reasoning_steps?: Array<{ agent: string; content: string }>;
+  evidence?: Record<string, unknown>;
 }
 
 export interface SessionInput {
@@ -459,12 +514,15 @@ export interface EditFormData {
 export interface SystemDimension {
   id: string;
   name: string;
+  tags?: string[];
+  identityOptions?: string[];
+  statusOptions?: string[];
+  tiers?: { id: string; name: string }[];
   options?: string[];
   opts?: string[];
   description?: string;
   display?: 'checklist' | 'dimensions' | 'multiselect' | string;
   duration?: string;
-  forkName?: string;
   recordKey?: string;
   selectionTarget?: 'marketPulse' | 'liquidityContext' | string;
   selectionAliases?: string[];
@@ -473,6 +531,8 @@ export interface SystemDimension {
   exclusiveOptions?: string[];
   includeComponentIds?: string[];
   multiselect?: boolean;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
   dimensions?: SystemDimension[];
   [key: string]: unknown;
 }
@@ -586,11 +646,36 @@ export interface TerminalPhaseConfig {
 }
 
 export interface SysData {
+  zoneRegistry?: SystemDimension;
+  observationCanvas?: {
+    schemaVersion?: string;
+    title?: string;
+    subtitle?: string;
+    timeframes?: string[];
+    toolCount?: number;
+    dimensionCount?: number;
+    observationContract?: Record<string, unknown>;
+    tools?: Array<{
+      id: string;
+      name: string;
+      description: string;
+      accent: string;
+      dimensions: Array<SystemDimension & {
+        tool: string;
+        group: string;
+        defaultTimeframe: string;
+      }>;
+    }>;
+  };
   terminalPhases?: Record<string, TerminalPhaseConfig>;
   weapons?: SystemWeapons;
   preSessionContext?: { title?: string; drawings?: string[]; dimensions: SystemDimension[] };
   hypothesisH1?: HypothesisH1Config;
   mayaHypothesisH1?: MayaHypothesisH1Config;
+  marketRegime?: { title?: string; subtitle?: string; dimensions: SystemDimension[] };
+  strategy?: { title?: string; dimensions: SystemDimension[] };
+  execution?: { title?: string; dimensions?: SystemDimension[]; eventTypes?: SystemDimension[] };
+  mayaMarketRegime?: MayaHypothesisH1Config;
   hypothesisH2?: HypothesisH2Config;
   marketPulse?: { title?: string; subtitle?: string; drawings?: string[]; dimensions: SystemDimension[] };
   liquidityContext?: { title?: string; drawings?: string[]; dimensions: SystemDimension[] };
@@ -600,6 +685,23 @@ export interface SysData {
   // Backend-driven UI config (was hardcoded in phase components)
   marketPulseExtras?: MarketPulseExtras;
   executionMarks?: ChecklistMark[];
+  componentStateSchema?: {
+    version: number;
+    groups: Array<{
+      id: string;
+      dependsOn: string[];
+      aiGroup?: string | null;
+      components: Array<{
+        id: string;
+        label: string;
+        type: 'reference' | 'state';
+        owner: 'human' | 'system';
+        dependsOn: string[];
+        displayOrder: number;
+        schemaVersion: number;
+      }>;
+    }>;
+  };
   weaponStages?: string[];
   waitCheckpoint?: {
     title?: string;
@@ -664,17 +766,13 @@ export interface AIOutput {
 }
 
 export type FinalCommand = 'STRIKE' | 'INTERCEPTION' | 'SATURATION' | 'NO_ENGAGEMENT' | null;
-export type ActiveView = 'terminal' | 'trishul' | 'profile' | 'about' | 'admin' | 'portfolio';
+export type ActiveView = 'terminal' | 'trishul' | 'amya' | 'profile' | 'about' | 'admin' | 'portfolio' | 'maya';
 
 // ─── Session Registry ─────────────────────────────────────────────────────────
 
 export interface SessionMeta {
   id: string;
   name: string;
-  parentId: string | null;
-  forkPoint: number | string | null;
-  rootId?: string;
-  fork?: { recordKey: string; label: string; createdAt?: string } | null;
   weapon: string | null;
   command: FinalCommand;
   status: 'active' | 'open' | 'closed';

@@ -9,6 +9,9 @@ import chatReducer from './slices/chatSlice';
 import logsReducer from './slices/logsSlice';
 import sessionReducer from './slices/sessionSlice';
 import sessionRegistryReducer from './slices/sessionRegistrySlice';
+import workspaceReducer from './slices/workspaceSlice';
+import { netraApi } from './api/netraApi';
+import { workspaceSyncMiddleware } from './middleware/workspaceSyncMiddleware';
 
 export const store = configureStore({
   reducer: {
@@ -19,9 +22,11 @@ export const store = configureStore({
     logs: logsReducer,
     session: sessionReducer,
     sessionRegistry: sessionRegistryReducer,
+    workspace: workspaceReducer,
+    [netraApi.reducerPath]: netraApi.reducer,
   },
   middleware: (getDefaultMiddleware) =>
-    getDefaultMiddleware().concat(localStorageMiddleware),
+    getDefaultMiddleware().concat(localStorageMiddleware, workspaceSyncMiddleware, netraApi.middleware),
 });
 
 export type RootState = ReturnType<typeof store.getState>;

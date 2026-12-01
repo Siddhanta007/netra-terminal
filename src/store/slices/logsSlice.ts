@@ -5,6 +5,7 @@ import { TradeLog, EditFormData, AuditData } from '../../types';
 
 interface LogsState {
   tradeLogs: TradeLog[];
+  isLoadingTradeLogs: boolean;
   logSearchTerm: string;
   logFilterOutcome: string;
   logSortOrder: 'ASC' | 'DESC';
@@ -17,6 +18,7 @@ interface LogsState {
 
 const initialState: LogsState = {
   tradeLogs: [],
+  isLoadingTradeLogs: false,
   logSearchTerm: '',
   logFilterOutcome: 'ALL',
   logSortOrder: 'DESC',
@@ -33,6 +35,9 @@ export const logsSlice = createSlice({
   reducers: {
     setTradeLogs: (state, action: PayloadAction<TradeLog[]>) => {
       state.tradeLogs = action.payload;
+    },
+    setIsLoadingTradeLogs: (state, action: PayloadAction<boolean>) => {
+      state.isLoadingTradeLogs = action.payload;
     },
     setLogSearchTerm: (state, action: PayloadAction<string>) => {
       state.logSearchTerm = action.payload;
@@ -63,6 +68,7 @@ export const logsSlice = createSlice({
 
 export const {
   setTradeLogs,
+  setIsLoadingTradeLogs,
   setLogSearchTerm,
   setLogFilterOutcome,
   setLogSortOrder,

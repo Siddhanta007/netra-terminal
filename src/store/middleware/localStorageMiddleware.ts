@@ -1,7 +1,7 @@
 // Redux middleware — persists whitelisted analysis/session state to localStorage after each mapped action.
 
 import { Middleware } from '@reduxjs/toolkit';
-import { saveState } from '../../utils/storage';
+import { saveState, saveUserState } from '../../utils/storage';
 import { SessionMeta } from '../../types';
 
 interface RegistrySlice {
@@ -10,6 +10,7 @@ interface RegistrySlice {
 }
 type StateWithRegistry = { sessionRegistry: RegistrySlice };
 type StateWithChat = { chat: { sources: string[] } };
+type UserState = { session: { session: { userName?: string } | null } };
 
 // Maps global/user-preference actions → localStorage keys. Terminal analysis
 // belongs to the active Mongo session and must not leak through browser-global
@@ -35,27 +36,30 @@ const REGISTRY_ACTIONS = new Set([
 export const localStorageMiddleware: Middleware = (storeAPI) => (next) => (action) => {
   const result = next(action);
   const actionType = (action as { type: string }).type;
+  const stateWithUser = storeAPI.getState() as UserState;
+  const userId = stateWithUser.session.session?.userName || '';
 
   if (REGISTRY_ACTIONS.has(actionType)) {
     const state = storeAPI.getState() as StateWithRegistry;
-    saveState('sessionRegistry', state.sessionRegistry.sessions);
+    saveUserState(userId, 'sessionRegistry', state.sessionRegistry.sessions);
     return result;
   }
   if (actionType === 'sessionRegistry/setActiveRegistryId') {
     const state = storeAPI.getState() as StateWithRegistry;
-    saveState('sessionRegistryActiveId', state.sessionRegistry.activeId);
-    saveState('sessionRegistry', state.sessionRegistry.sessions);
+    saveUserState(userId, 'sessionRegistryActiveId', state.sessionRegistry.activeId);
+    saveUserState(userId, 'sessionRegistry', state.sessionRegistry.sessions);
     return result;
   }
   if (actionType === 'chat/toggleSource') {
     const state = storeAPI.getState() as StateWithChat;
-    saveState('chatSources', state.chat.sources);
+    saveUserState(userId, 'chatSources', state.chat.sources);
     return result;
   }
   const key = PERSIST_MAP[actionType];
   if (key) {
     const payload = (action as { type: string; payload: unknown }).payload;
-    saveState(key, payload);
+    if (key === 'session') saveState(key, payload);
+    else saveUserState(userId, key, payload);
   }
   return result;
 };

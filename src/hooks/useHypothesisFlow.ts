@@ -22,6 +22,7 @@ export function useHypothesisFlow() {
   const isConfirmingH1 = useSelector((s: RootState) => s.analysis.isConfirmingH1);
   const modelConfig = useSelector((s: RootState) => s.model.modelConfig);
   const activeSessionId = useSelector((s: RootState) => s.session.activeSessionId);
+  const structuralHypothesis = useSelector((s: RootState) => s.analysis.notes.htfStructure || '');
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -43,7 +44,7 @@ export function useHypothesisFlow() {
     return () => controller.abort();
   }, [activeSessionId, dispatch, getAuthHeaders, h1Proposal?.provenance.run_id]);
 
-  const triggerH1Hypothesis = useCallback(async (): Promise<H1Hypothesis | null> => {
+  const triggerH1Hypothesis = useCallback(async (visualContext?: string, operatorRequest?: string): Promise<H1Hypothesis | null> => {
     if (isGeneratingH1) return null;
     abortRef.current?.abort();
     abortRef.current = new AbortController();
@@ -57,9 +58,11 @@ export function useHypothesisFlow() {
         signal: abortRef.current.signal,
         body: JSON.stringify(buildAgentWorkflowRequest({
           sessionId: activeSessionId,
+          userHypothesis: [structuralHypothesis.trim(), operatorRequest?.trim() ? `Operator request: ${operatorRequest.trim()}` : ''].filter(Boolean).join('\n\n'),
           provider,
           modelId: model_id,
           modelConfig,
+          evidenceSnapshot: visualContext ? { visual_context: visualContext } : undefined,
         })),
       });
       const body = await response.json().catch(() => ({}));
@@ -69,16 +72,16 @@ export function useHypothesisFlow() {
       const hypothesis = body.data.hypothesis as H1Hypothesis;
       dispatch(setH1Proposal(hypothesis));
       dispatch(setH1AgentTrace((Array.isArray(body.data.agent_trace) ? body.data.agent_trace : []) as H1AgentTraceStep[]));
-      showToast(`H1 revision ${hypothesis.revision} generated`);
+      showToast(`Structural context revision ${hypothesis.revision} generated`);
       return hypothesis;
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return null;
-      showToast(`Maya H1 failed: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
+      showToast(`Structural Context review failed: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
       return null;
     } finally {
       dispatch(setIsGeneratingH1(false));
     }
-  }, [activeSessionId, dispatch, getActiveModel, getAuthHeaders, h1Hypothesis, h1Proposal, isGeneratingH1, modelConfig, showToast]);
+  }, [activeSessionId, dispatch, getActiveModel, getAuthHeaders, h1Hypothesis, h1Proposal, isGeneratingH1, modelConfig, showToast, structuralHypothesis]);
 
   const confirmH1Hypothesis = useCallback(async (draft: H1Hypothesis): Promise<H1Hypothesis | null> => {
     if (isConfirmingH1 || !activeSessionId) return null;
@@ -98,10 +101,10 @@ export function useHypothesisFlow() {
       }
       const finalHypothesis = body.hypothesis as H1Hypothesis;
       dispatch(setH1Hypothesis(finalHypothesis));
-      showToast('Final H1 hypothesis confirmed');
+      showToast('Structural context confirmed');
       return finalHypothesis;
     } catch (error) {
-      showToast(`H1 confirmation failed: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
+      showToast(`Structural context confirmation failed: ${error instanceof Error ? error.message : 'Unknown error'}`, 'error');
       return null;
     } finally {
       dispatch(setIsConfirmingH1(false));

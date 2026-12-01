@@ -1,8 +1,8 @@
-// Redux slice — the registry of saved trade sessions (the fork/branch tree) and the active one.
+// Redux slice — the registry of saved trade sessions and the active one.
 
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { SessionMeta } from '../../types';
-import { loadState } from '../../utils/storage';
+import { loadUserState, persistedUserId } from '../../utils/storage';
 
 interface SessionRegistryState {
   sessions: SessionMeta[];
@@ -10,8 +10,8 @@ interface SessionRegistryState {
 }
 
 const initialState: SessionRegistryState = {
-  sessions: loadState<SessionMeta[]>('sessionRegistry', []),
-  activeId: loadState<string | null>('sessionRegistryActiveId', null),
+  sessions: loadUserState<SessionMeta[]>(persistedUserId(), 'sessionRegistry', []),
+  activeId: loadUserState<string | null>(persistedUserId(), 'sessionRegistryActiveId', null),
 };
 
 const sessionRegistrySlice = createSlice({

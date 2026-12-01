@@ -3,7 +3,7 @@
 import { useCallback, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState, AppDispatch } from '../store';
-import { setTradeLogs, setActiveEditLog, setEditFormData, setTradeName } from '../store/slices/logsSlice';
+import { setTradeLogs, setIsLoadingTradeLogs, setActiveEditLog, setEditFormData, setTradeName } from '../store/slices/logsSlice';
 import { setConfirmModal, setIsLoggerOpen } from '../store/slices/uiSlice';
 import { API_BASE } from '../utils/constants';
 import { useNetraUtils } from './useNetraUtils';
@@ -13,6 +13,20 @@ async function apiError(response: Response, fallback: string): Promise<Error> {
   const body = await response.json().catch(() => ({}));
   const detail = typeof body?.detail === 'string' ? body.detail : fallback;
   return new Error(`${detail} (${response.status})`);
+}
+
+function selectionSummary(values: Record<string, unknown>): string {
+  return Object.values(values).flatMap(value => {
+    if (typeof value === 'string' || typeof value === 'number') return [String(value)];
+    if (!Array.isArray(value)) return [];
+    return value.flatMap(item => {
+      if (!item || typeof item !== 'object') return [];
+      const reference = item as { role?: unknown; zone?: { type?: unknown } };
+      const role = typeof reference.role === 'string' ? reference.role : 'Unassigned role';
+      const type = typeof reference.zone?.type === 'string' ? reference.zone.type : 'Unclassified reference';
+      return [`${role}: ${type}`];
+    });
+  }).join(', ');
 }
 
 export function useTradeLogsCrud() {
@@ -39,6 +53,7 @@ export function useTradeLogsCrud() {
   const fetchLogs = useCallback(async (modelId = currentModel || 'pinaka') => {
     const requestedModel = String(modelId || 'pinaka').toLowerCase();
     const requestId = ++logsRequestRef.current;
+    dispatch(setIsLoadingTradeLogs(true));
     try {
       const res = await fetch(`${API_BASE}/api/logs?model_id=${encodeURIComponent(requestedModel)}`, { headers: getAuthHeaders() });
       if (!res.ok) throw new Error(`Could not load logs (${res.status})`);
@@ -47,19 +62,24 @@ export function useTradeLogsCrud() {
       // Keep the client boundary strict even if an older server returns an
       // unexpectedly mixed response. Legacy records without model_id belong
       // to Pinaka, which was the original/default terminal model.
-      const scoped = data.filter(log => String(log.model_id || 'pinaka').toLowerCase() === requestedModel);
+      const scoped = requestedModel === 'all'
+        ? data
+        : data.filter(log => String(log.model_id || 'pinaka').toLowerCase() === requestedModel);
       dispatch(setTradeLogs(scoped));
     } catch {
       if (import.meta.env.DEV) console.error('Logger offline');
+    } finally {
+      if (requestId === logsRequestRef.current) dispatch(setIsLoadingTradeLogs(false));
     }
   }, [currentModel, dispatch, getAuthHeaders]);
 
   const commitTradeLog = useCallback((weapon?: string) => {
     const selNotes = [
-      Object.keys(selections.preSessionContext || {}).length > 0 && `Super HTF Structure: ${Object.values(selections.preSessionContext).join(', ')}${notes.preSessionContext ? ' — ' + notes.preSessionContext : ''}`,
-      Object.keys(selections.htfStructure || {}).length > 0 && `HTF Structure: ${Object.values(selections.htfStructure).join(', ')}${notes.htfStructure ? ' — ' + notes.htfStructure : ''}`,
-      Object.keys(selections.marketPulse || {}).length > 0 && `Market Pulse: ${Object.values(selections.marketPulse).join(', ')}${notes.marketPulse ? ' — ' + notes.marketPulse : ''}`,
-      Object.keys(selections.liquidityContext || {}).length > 0 && `Liquidity Context: ${Object.values(selections.liquidityContext).join(', ')}${notes.liquidityContext ? ' — ' + notes.liquidityContext : ''}`,
+      Object.keys(selections.preSessionContext || {}).length > 0 && `Super HTF Structure: ${selectionSummary(selections.preSessionContext)}${notes.preSessionContext ? ' — ' + notes.preSessionContext : ''}`,
+      Object.keys(selections.htfStructure || {}).length > 0 && `HTF Structure: ${selectionSummary(selections.htfStructure)}${notes.htfStructure ? ' — ' + notes.htfStructure : ''}`,
+      Object.keys(selections.marketRegime || {}).length > 0 && `Market Regime: ${selectionSummary(selections.marketRegime)}${notes.marketRegime ? ' — ' + notes.marketRegime : ''}`,
+      Object.keys(selections.marketPulse || {}).length > 0 && `Market Pulse: ${selectionSummary(selections.marketPulse)}${notes.marketPulse ? ' — ' + notes.marketPulse : ''}`,
+      Object.keys(selections.liquidityContext || {}).length > 0 && `Liquidity Context: ${selectionSummary(selections.liquidityContext)}${notes.liquidityContext ? ' — ' + notes.liquidityContext : ''}`,
     ].filter(Boolean).join(' | ');
 
     const stsData = finalCommand === 'INTERCEPTION'
@@ -95,6 +115,7 @@ export function useTradeLogsCrud() {
       model_id: currentModel, username: session?.userName || 'Unknown',
       ...selections,
       preSessionContext_note: notes.preSessionContext, htfStructure_note: notes.htfStructure,
+      marketRegime_note: notes.marketRegime,
       marketPulse_note: notes.marketPulse, liquidityContext_note: notes.liquidityContext,
       weapon: finalWeapon, protocol: finalCommand || 'UNKNOWN',
       asset_ticker: editFormData.trading_asset || session?.assetName || '',
