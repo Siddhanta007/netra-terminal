@@ -14,7 +14,8 @@ import { setPrepStep, setActiveView, setIsLoggerOpen, setRouteDarkMode } from '.
 import { setRulesAcknowledged } from './store/slices/analysisSlice';
 import { API_BASE } from './utils/constants';
 import { getAccessToken } from './utils/authToken';
-import Login from './components/Auth/Login';
+import PublicSite from './components/Auth/PublicSite';
+import { signInDestination } from './utils/authNavigation';
 import GlobalOverlay from './components/Layout/GlobalOverlay';
 import MayaChatPanel from './components/Layout/MayaChatPanel';
 import TerminalWorkspace from './features/terminal/components/TerminalWorkspace';
@@ -125,7 +126,12 @@ function NetraBootLoader() {
 
 // ─── Main terminal component ──────────────────────────────────────────────────
 
-export default function NetraTerminal() {
+export default function App() {
+  const session = useSelector((state: RootState) => state.session.session);
+  return session ? <NetraTerminal /> : <PublicSite />;
+}
+
+function NetraTerminal() {
   const {
     session, sysData,
     prepStep, setPrepStep: ctxSetPrepStep,
@@ -496,14 +502,14 @@ export default function NetraTerminal() {
     finally { setIsDownloading(false); }
   };
 
-  if (!session) return <><Login /><GlobalOverlay /></>;
-
-  if (!sysData) return <NetraBootLoader />;
-
   // Redirect root to /home
   if (location.pathname === '/' || location.pathname === '/login') {
-    return <Navigate to="/home" replace />;
+    return <Navigate to={signInDestination(location.pathname, location.search, location.hash)} replace />;
   }
+
+  if (!session) return <PublicSite />;
+
+  if (!sysData && !['/home', '/about'].includes(location.pathname)) return <NetraBootLoader />;
 
   const canonicalPath = canonicalPagePath(location.pathname);
   if (canonicalPath !== location.pathname) {

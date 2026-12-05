@@ -34,6 +34,8 @@ export default function ObservationCanvas({toolbarHost}: {toolbarHost?:HTMLEleme
   const [subjectId,setSubjectId]=useState('');
   const [methodId,setMethodId]=useState('recordObservation');
   const [draft,setDraft]=useState<MarketObject|null>(null);
+  const [specialDraft,setSpecialDraft]=useState<MarketObject|undefined>();
+  const [editorVersion,setEditorVersion]=useState(0);
   const [panel,setPanel]=useState<'view'|'properties'|'interaction'|'strategy'|'setup'|'trade'|'scenarios'|null>(null);
   const [viewObjectId,setViewObjectId]=useState<string|null>(null);
   const [tradeObjectId,setTradeObjectId]=useState<string|null>(null);
@@ -67,10 +69,10 @@ export default function ObservationCanvas({toolbarHost}: {toolbarHost?:HTMLEleme
   const changeTimeframe=(value:string)=>{setTimeframe(value);localStorage.setItem('pinaka:workbench-timeframe',value);patch({timeframe:value});};
   const openObject=(object:MarketObject)=>{
     if(object.type==='trade'){setTradeObjectId(object.id);setPanel('trade');select(object.id);return;}
-    if(object.type==='setup'||object.type==='strategy'){setPanel(object.type);select(object.id);window.dispatchEvent(new CustomEvent(`netra:edit-market-${object.type}`,{detail:{id:object.id}}));return;}
+    if(object.type==='setup'||object.type==='strategy'){setSpecialDraft(structuredClone(object));setEditorVersion(value=>value+1);setPanel(object.type);select(object.id);return;}
     const attachment=ontology?.objectTypes.find(type=>type.id===object.type)?.attachment;
     setSubjectId(attachment?graph.relationships.find(edge=>[attachment.relation,...Object.values(attachment.relationByType||{})].includes(edge.type)&&edge[attachment.direction==='incoming'?'targetId':'sourceId']===object.id&&edge.primary!==false)?.[attachment.direction==='incoming'?'sourceId':'targetId']||'':'');
-    setKind(object.type);setDraft(structuredClone(object));select(object.id);setPanel('properties');
+    setKind(object.type);setDraft(structuredClone(object));setEditorVersion(value=>value+1);select(object.id);setPanel('properties');
   };
   useEffect(()=>{
     const handler=(event:Event)=>{const object=graph.objects.find(item=>item.id===(event as CustomEvent).detail?.id);if(object)openObject(object);};
@@ -80,10 +82,21 @@ export default function ObservationCanvas({toolbarHost}: {toolbarHost?:HTMLEleme
   useEffect(()=>{if(draft?.id&&!graph.objects.some(object=>object.id===draft.id)){setDraft(null);setPanel(null);}},[graph,draft?.id]);
   const openCreate=(type:string)=>{
     if(panel==='properties'&&kind===type&&!current.id){setPanel(null);return;}
-    if(kind!==type||current.id)setDraft(null);
+    setDraft(null);setEditorVersion(value=>value+1);
     const attachment=ontology?.objectTypes.find(item=>item.id===type)?.attachment;
     setSubjectId(attachment?.types.includes(selected?.type||'')?selected!.id:attachment?.types.includes('market')?'MARKET':'');
     setKind(type);select(null);setPanel('properties');
+  };
+  const resetEditor=()=>{
+    const original=current.id?graph.objects.find(object=>object.id===current.id):undefined;
+    if(original)openObject(original);
+    else{setDraft(null);setSubjectId('');setEditorVersion(value=>value+1);}
+  };
+  const openSpecial=(type:'strategy'|'setup'|'trade')=>{
+    if(panel===type){setPanel(null);return;}
+    setSpecialDraft(undefined);setEditorVersion(value=>value+1);
+    if(type==='trade')setTradeObjectId(null);
+    select(null);setPanel(type);
   };
   const submit=async()=>{
     const result=await operate({action:'upsert',object:current,...(definition?.attachment&&subjectId?{subjectId}:{}),acknowledgeReview:current.reviewRequired===false});
@@ -111,6 +124,7 @@ export default function ObservationCanvas({toolbarHost}: {toolbarHost?:HTMLEleme
   const rightHeading=<header className="pm-editor-heading pm-object-form-heading">
     <small className="pm-object-definition" title={definition?.description}>{definition?.description}</small>
     <div className="pm-object-header-actions">
+      <button type="button" className="pm-icon pm-object-reset" aria-label="Reset object form" title={current.id?'Restore saved object values':'Clear object draft'} disabled={busy||saving} onClick={resetEditor}><CanvasToolbarIcon kind="reset"/></button>
       <button type="button" className="pm-icon pm-object-add" aria-label={current.id?'Update object':'Add object'} title={current.id?'Update object':'Add object'} disabled={applyDisabled} aria-busy={busy} onClick={()=>void submit()}>{busy?<ActionSpinner micro showLabel={false} label="Applying object"/>:<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>}</button>
       <button type="button" className="pm-icon pm-object-close" aria-label="Close object editor" title="Close" onClick={()=>setPanel(null)}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </div>
@@ -125,7 +139,7 @@ export default function ObservationCanvas({toolbarHost}: {toolbarHost?:HTMLEleme
   </div>;
   const reviewControl = current.reviewRequired ? <label className="pm-review-check"><input type="checkbox" checked={false} onChange={()=>patch({reviewRequired:false})}/> I have reassessed the flagged dependencies</label> : null;
   const editorFooter=<footer className="pm-editor-actions">{current.id&&<button type="button" className="pm-button" onClick={()=>{setMethodId('recordObservation');setPanel('interaction');}}>Record interaction</button>}<button type="button" className="pm-button pm-blue" disabled={applyDisabled} onClick={()=>void submit()}>{busy?'Applying…':current.id?'Update object':'Add Object'}</button></footer>;
-  const toolRail=<div ref={toolDockRef} className="pm-canvas-tool-dock" role="toolbar" aria-label="Market object tools"><div className="pm-workspace-rail"><nav className="pm-object-types" aria-label="Create market object">{types.map(type=><button key={type.id} type="button" style={{'--pm-tool-colour':type.colour} as CSSProperties} aria-expanded={panel==='properties'&&kind===type.id} aria-pressed={panel==='properties'&&kind===type.id} onClick={()=>openCreate(type.id)}>{type.name}</button>)}{(['strategy','setup','trade'] as const).map(type=><button key={type} type="button" style={{'--pm-tool-colour':ontology.objectTypes.find(item=>item.id===type)?.colour} as CSSProperties} aria-expanded={panel===type} aria-pressed={panel===type} onClick={()=>{if(type==='trade')setTradeObjectId(null);setPanel(panel===type?null:type);}}>{ontology.objectTypes.find(item=>item.id===type)?.name||type}</button>)}</nav></div></div>;
+  const toolRail=<div ref={toolDockRef} className="pm-canvas-tool-dock" role="toolbar" aria-label="Market object tools"><div className="pm-workspace-rail"><nav className="pm-object-types" aria-label="Create market object">{types.map(type=><button key={type.id} type="button" style={{'--pm-tool-colour':type.colour} as CSSProperties} aria-expanded={panel==='properties'&&kind===type.id} aria-pressed={panel==='properties'&&kind===type.id} onClick={()=>openCreate(type.id)}>{type.name}</button>)}{(['strategy','setup','trade'] as const).map(type=><button key={type} type="button" style={{'--pm-tool-colour':ontology.objectTypes.find(item=>item.id===type)?.colour} as CSSProperties} aria-expanded={panel===type} aria-pressed={panel===type} onClick={()=>openSpecial(type)}>{ontology.objectTypes.find(item=>item.id===type)?.name||type}</button>)}</nav></div></div>;
   const toolbar=<header className="pm-map-bar">
 
         <select data-active={filter!=='all'||undefined} aria-label="Filter market objects" title="Filter objects" value={filter} onChange={event=>setFilter(event.target.value)}><option value="all">All</option>{ontology.objectTypes.map(type=><option key={type.id} value={type.id}>{type.name}</option>)}</select>
@@ -144,7 +158,7 @@ export default function ObservationCanvas({toolbarHost}: {toolbarHost?:HTMLEleme
           <TradeObjectEditor open={panel==='trade'} objectId={tradeObjectId} onClose={()=>setPanel(null)} onApplied={(id,close)=>{select(id);setFocusObjectId(id);if(close)setPanel(null);}}/>
         </div>
         {toolRail}
-        <MarketMapCanvas onScenarios={()=>setPanel(panel==='scenarios'?null:'scenarios')} objects={visible} focusObjectId={focusObjectId} onView={viewObject} onOpen={openObject} onInteract={object=>{if(object.type==='trade'){viewObject(object);return;}select(object.id);setMethodId('recordObservation');setPanel('interaction');}} onDelete={setConfirm}/>
+        <MarketMapCanvas highlightSetupId={panel==='view'&&viewed?.type==='setup'?viewed.id:null} onScenarios={()=>setPanel(panel==='scenarios'?null:'scenarios')} objects={visible} focusObjectId={focusObjectId} onView={viewObject} onOpen={openObject} onInteract={object=>{if(object.type==='trade'){viewObject(object);return;}select(object.id);setMethodId('recordObservation');setPanel('interaction');}} onDelete={setConfirm}/>
         {panel==='view'&&viewed&&<section className="pm-canvas-editor pm-canvas-toolbox" role="region" aria-label={`View ${viewed.name}`} data-market-object={viewed.type} style={{'--pm-blue':ontology.objectTypes.find(type=>type.id===viewed.type)?.colour} as CSSProperties} onKeyDown={event=>{if(event.key==='Escape')setPanel(null);}}>
           <MarketObjectView object={viewed} onClose={()=>setPanel(null)} onEdit={()=>openObject(viewed)} onOpen={viewObject} onInteract={(method)=>{setMethodId(method||'recordObservation');select(viewed.id);setPanel('interaction');}}/>
         </section>}
@@ -153,13 +167,13 @@ export default function ObservationCanvas({toolbarHost}: {toolbarHost?:HTMLEleme
           style={{'--pm-blue':ontology.objectTypes.find(type=>type.id===(panel==='properties'?kind:panel))?.colour} as CSSProperties}
           onKeyDown={event=>{if(event.key==='Escape')setPanel(null);}}>
           <div className="pm-toolbox-view" hidden={panel!=='properties'} onKeyDown={keyboard}>
-            <ObjectDimensionEditor key={`${definition.id}-${current.id||'new'}`} definition={definition} object={current} heading={editorHeading} footer={editorFooter} commonFields={commonFields} sidebarFields={sidebarFields} rightHeading={rightHeading} reviewControl={reviewControl} onPatch={patch} renderField={renderField}/>
+            <ObjectDimensionEditor key={`${definition.id}-${current.id||'new'}-${editorVersion}`} definition={definition} object={current} heading={editorHeading} footer={editorFooter} commonFields={commonFields} sidebarFields={sidebarFields} rightHeading={rightHeading} reviewControl={reviewControl} onPatch={patch} renderField={renderField}/>
           </div>
           <div className="pm-toolbox-view" hidden={panel!=='strategy'}>
-            <StrategyObjectEditor onClose={()=>setPanel(null)} onRequestOpen={()=>setPanel('strategy')} onApplied={id=>{setPanel(null);setFocusObjectId(id);}}/>
+            {panel==='strategy'&&<StrategyObjectEditor key={`strategy-${editorVersion}`} object={specialDraft} onClose={()=>setPanel(null)} onApplied={id=>{setPanel(null);setFocusObjectId(id);}}/>}
           </div>
           <div className="pm-toolbox-view" hidden={panel!=='setup'}>
-            <SetupObjectEditor onClose={()=>setPanel(null)} onRequestOpen={()=>setPanel('setup')} onOpenStrategy={()=>setPanel('strategy')} onApplied={id=>{setPanel(null);setFocusObjectId(id);}}/>
+            {panel==='setup'&&<SetupObjectEditor key={`setup-${editorVersion}`} object={specialDraft} onClose={()=>setPanel(null)} onOpenStrategy={()=>openSpecial('strategy')} onApplied={id=>{setPanel(null);setFocusObjectId(id);}}/>}
           </div>
         </div>
         {panel==='scenarios'&&<section className="pm-canvas-editor pm-canvas-toolbox" aria-label="Conditional canvases"><ConditionalCanvases onClose={()=>setPanel(null)}/></section>}

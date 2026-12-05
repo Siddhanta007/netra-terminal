@@ -39,7 +39,7 @@ export function useChatPanel() {
 
   // Rehydrate the active thread from the server on first mount
   useEffect(() => {
-    if (!chatId) return;
+    if (!session?.userName || !chatId) return;
     fetch(`${API_BASE}/api/chat/${encodeURIComponent(chatId)}`, { headers: getAuthHeaders() })
       .then(r => (r.ok ? r.json() : null))
       .then((thread: { messages?: ChatMessage[]; title?: string } | null) => {
@@ -48,7 +48,7 @@ export function useChatPanel() {
       })
       .catch(() => { /* offline / not found — keep local view */ });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [session?.userName]);
 
   const toggle = useCallback((s: ChatSource) => dispatch(toggleSource(s)), [dispatch]);
 

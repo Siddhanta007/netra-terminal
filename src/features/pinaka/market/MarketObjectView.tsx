@@ -16,7 +16,7 @@ import type {MarketObject} from './types';
 export default function MarketObjectView({object,onEdit,onOpen,onInteract,onClose}: {
   object:MarketObject;onEdit:()=>void;onOpen:(object:MarketObject)=>void;onInteract:(method?:string)=>void;onClose:()=>void;
 }) {
-  const {graph,ontology,operate}=useMarketMap();
+  const {graph,ontology,operate,strategies}=useMarketMap();
   const [tab,setTab]=useState('properties');
   const [evaluation,setEvaluation]=useState<Record<string,{result:string}>|null>(null);
   useEffect(()=>{setTab('properties');setEvaluation(null);},[object.id]);
@@ -56,6 +56,10 @@ export default function MarketObjectView({object,onEdit,onOpen,onInteract,onClos
     if(typeof value==='object'&&value!==null)return 'op' in value?conditionText(value as Condition,graph,ontology):'text' in value?String(value.text):JSON.stringify(value);
     return String(value??'');
   };
+  const library=object.type==='strategy'?strategies.find(item=>item.id===object.properties.strategyId):undefined;
+  const variant=library?.variants.find(item=>item.id===object.properties.variantId);
+  const setupStrategy=object.type==='setup'?graph.objects.find(item=>item.id===links.find(link=>link.type==='uses_strategy'&&link.sourceId===object.id)?.targetId):undefined;
+  const linkedSetups=object.type==='strategy'?graph.objects.filter(item=>item.type==='setup'&&links.some(link=>link.type==='uses_strategy'&&link.sourceId===item.id)):[];
   const card=position?.card;
   const heading=<header className="pm-editor-heading"><div><strong>{object.name}</strong><small>{definition?.name||object.type} · {object.timeframe} · {object.status}</small></div>
       <div className="pm-editor-heading-controls"><button type="button" className="pm-button pm-blue" onClick={onEdit}>Edit</button><button type="button" className="pm-icon" aria-label="Close object view" onClick={onClose}>×</button></div>
@@ -63,13 +67,23 @@ export default function MarketObjectView({object,onEdit,onOpen,onInteract,onClos
   const content=<>
     <nav className="pm-inspector-tabs" aria-label="Object inspector">{(sharedCard?['properties','relationships','methods','history']:['properties','relationships','history']).map(id=><button key={id} type="button" aria-pressed={tab===id} onClick={()=>setTab(id)}>{id[0].toUpperCase()+id.slice(1)}</button>)}</nav>
     <div className="pm-object-view-scroll">{tab==='properties'&&<>
+      {object.type==='strategy'&&<section className="pm-playbook-read">
+        <div className="pm-strategy-meta"><span>{String(object.properties.strategyVersion||'')}</span><span>{variant?.name||String(object.properties.variantId||'No variant selected')}</span></div>
+        {library?.summary&&<p className="pm-playbook-premise">{library.summary}</p>}
+        {variant?.summary&&<p>{variant.summary}</p>}
+        {!!library?.operator_checks?.length&&<><h4>Conditions to observe</h4><ol className="pm-strategy-checks">{library.operator_checks.map((check,index)=><li key={index}>{check}</li>)}</ol></>}
+        {!!library?.warnings?.length&&<details className="pm-playbook-section"><summary>Playbook notes</summary>{library.warnings.map((warning,index)=><p key={index}>{warning}</p>)}</details>}
+        {!!linkedSetups.length&&<div className="pm-playbook-section"><h4>Linked opportunities</h4>{linkedSetups.map(item=><button key={item.id} type="button" className="pm-view-link" onClick={()=>onOpen(item)}>{item.name}<small>{item.status} ↗</small></button>)}</div>}
+        {!library&&<p className="pm-view-muted">Library details are unavailable. The saved strategy reference is preserved.</p>}
+      </section>}
+      {setupStrategy&&<button type="button" className="pm-view-link" onClick={()=>onOpen(setupStrategy)}><span>Playbook · {setupStrategy.name}</span><small>↗</small></button>}
       <dl className="pm-view-values">
         {object.hypothetical&&<div><dt>Evidence status</dt><dd>Hypothesis · not an observed fact</dd></div>}
         {object.originPrice!=null&&<div><dt>Origin</dt><dd>{object.originPrice} · {object.chartTime}</dd></div>}{object.extentPrice!=null&&<div><dt>Current extent</dt><dd>{object.extentPrice} · {object.extentTime}</dd></div>}
         {object.lowerPrice!=null&&<div><dt>Lower / line price</dt><dd>{object.lowerPrice}</dd></div>}
         {object.upperPrice!=null&&<div><dt>Upper price</dt><dd>{object.upperPrice}</dd></div>}
         {object.chartTime&&<div><dt>Chart time</dt><dd>{object.chartTime.replace('T',' ')}</dd></div>}
-        {object.type!=='trade'&&definition?.groups.flatMap(group=>group.fields).filter(field=>object.properties[field.id]!==undefined&&String(object.properties[field.id]).length&&!['UNEVALUATED','NOT_APPLICABLE','OBSERVED_ABSENCE'].includes(object.observations?.[field.id]||'')).map(field=><div key={field.id}><dt>{field.label}</dt><dd>{format(object.properties[field.id])}</dd></div>)}
+        {!['trade','strategy'].includes(object.type)&&definition?.groups.flatMap(group=>group.fields).filter(field=>object.properties[field.id]!==undefined&&String(object.properties[field.id]).length&&!['UNEVALUATED','NOT_APPLICABLE','OBSERVED_ABSENCE'].includes(object.observations?.[field.id]||'')).map(field=><div key={field.id}><dt>{field.label}</dt><dd>{format(object.properties[field.id])}</dd></div>)}
         {card&&Object.entries({'Side':card.side,'Mode':card.executionMode,'Asset':card.underlyingAsset,'Instrument':card.instrumentKind,'Entry price':card.entry,'Initial quantity':card.qty,'Stop':card.sl,'Target 1':card.t1,'Target 2':card.t2,'Target 3':card.t3,'Target 4':card.t4,'Exit price':card.exitPrice,'Position':card.closed?'Closed':'Open / draft',...position?.state}).filter(([,value])=>value!==undefined&&value!==null&&value!=='').map(([key,value])=><div key={key}><dt>{key.replace(/_/g,' ')}</dt><dd>{String(value)}</dd></div>)}
       </dl>
       {loading&&<p className="pm-view-muted" role="status">Loading saved position…</p>}

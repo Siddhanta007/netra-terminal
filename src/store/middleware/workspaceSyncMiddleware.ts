@@ -49,6 +49,12 @@ async function flush(storeApi: Parameters<Middleware>[0]) {
 
 export const workspaceSyncMiddleware: Middleware = (storeApi) => (next) => (action) => {
   const result = next(action);
+  if (!(storeApi.getState() as RootState).session.session?.userName) {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    pending = {};
+    return result;
+  }
   const typed = action as { type: string; payload?: unknown };
   if (typed.type === 'session/setActiveSessionId') {
     mergePatch({ active: { pinaka_session_id: typed.payload ?? null } });

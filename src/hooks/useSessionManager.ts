@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
+import { signInDestination } from '../utils/authNavigation';
 import { RootState, AppDispatch } from '../store';
 import { setSession, setActiveSessionId, setIsLoggingIn, setSessionInput } from '../store/slices/sessionSlice';
 import { setCurrentModel } from '../store/slices/modelSlice';
@@ -418,8 +419,7 @@ export function useSessionManager() {
         localStorage.setItem('netra_session', JSON.stringify(sessObj));
         dispatch(setSession(sessObj));
         dispatch(setPrepStep(1));
-        const requestedPath = window.location.pathname;
-        window.location.replace(requestedPath === '/' || requestedPath === '/login' ? '/home' : requestedPath);
+        window.location.replace(signInDestination(window.location.pathname, window.location.search, window.location.hash));
       })
       .catch((err: Error) => showToast(err.message, 'error'))
       .finally(() => dispatch(setIsLoggingIn(false)));

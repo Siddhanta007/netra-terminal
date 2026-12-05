@@ -1,19 +1,21 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useMarketMap } from './MarketMapContext';
-import type { MarketObject } from './types';
+import type { Condition, MarketObject } from './types';
+import {conditionText} from './conditionText';
 import {useNetra} from '@/context/NetraContext';
 import {useNetraUtils} from '@/hooks/useNetraUtils';
 import {API_BASE} from '@/utils/constants';
 
 type Point = {x:number;y:number};
-type Props = {onScenarios:()=>void;objects:MarketObject[];focusObjectId?:string|null;onView:(object:MarketObject)=>void;onOpen:(object:MarketObject)=>void;onInteract:(object:MarketObject)=>void;onDelete:(id:string)=>void};
+type Props = {onScenarios:()=>void;objects:MarketObject[];focusObjectId?:string|null;highlightSetupId?:string|null;onView:(object:MarketObject)=>void;onOpen:(object:MarketObject)=>void;onInteract:(object:MarketObject)=>void;onDelete:(id:string)=>void};
 const CARD_WIDTH=172, CARD_HEIGHT=82;
+const nodeHeight=(object?:MarketObject)=>object&&['strategy','setup'].includes(object.type)?110:CARD_HEIGHT;
 const RAIL_SPACE=0;
 const CANVAS_GUTTER=600, EDGE_PAN_ZONE=48;
 const clamp=(value:number,min:number,max:number)=>Math.min(max,Math.max(min,value));
 
-export default function MarketMapCanvas({objects,focusObjectId,onView,onOpen,onInteract,onDelete,onScenarios}:Props) {
-  const {graph,ontology,selectedId,select,operate,busy,saving,save,dirty,undo,redo,canUndo,canRedo}=useMarketMap();
+export default function MarketMapCanvas({objects,focusObjectId,highlightSetupId,onView,onOpen,onInteract,onDelete,onScenarios}:Props) {
+  const {graph,ontology,selectedId,select,operate,busy,saving,save,dirty,undo,redo,canUndo,canRedo,strategies}=useMarketMap();
   const {activeSessionId}=useNetra();
   const {getAuthHeaders}=useNetraUtils();
   const marker=useId().replace(/:/g,'');
@@ -56,16 +58,31 @@ export default function MarketMapCanvas({objects,focusObjectId,onView,onOpen,onI
   },[]);
   // Default placement stays in world coordinates while zooming.
   const columns=Math.max(1,Math.floor((viewportSize.width-40+36)/(CARD_WIDTH+36)));
-  const points=Object.fromEntries(graph.objects.map((object,index)=>[object.id,dragging?.id===object.id?dragging.point:graph.layout?.nodes[object.id]||{x:20+(index%columns)*(CARD_WIDTH+36),y:20+Math.floor(index/columns)*(CARD_HEIGHT+50)}])) as Record<string,Point>;
+  const points=Object.fromEntries(graph.objects.map((object,index)=>[object.id,dragging?.id===object.id?dragging.point:graph.layout?.nodes[object.id]||{x:20+(index%columns)*(CARD_WIDTH+36),y:20+Math.floor(index/columns)*(110+50)}])) as Record<string,Point>;
   const visibleIds=new Set(objects.map(object=>object.id));
   const relationships=graph.relationships.filter(edge=>visibleIds.has(edge.sourceId)&&visibleIds.has(edge.targetId));
+  // Visual trace only; condition evaluation stays on the server.
+  const traceObjects=new Set<string>(),traceEdges=new Set<string>();
+  if(highlightSetupId){
+    const pending=[highlightSetupId];traceObjects.add(highlightSetupId);
+    while(pending.length){
+      const id=pending.pop()!;
+      for(const edge of graph.relationships){
+        const other=edge.targetId===id?edge.sourceId:['within','uses_strategy','references'].includes(edge.type)&&edge.sourceId===id?edge.targetId:null;
+        const linked=graph.objects.find(object=>object.id===other);
+        if(!linked||linked.type==='trade'||linked.type==='setup'&&linked.id!==highlightSetupId)continue;
+        traceEdges.add(edge.id);
+        if(!traceObjects.has(linked.id)){traceObjects.add(linked.id);pending.push(linked.id);}
+      }
+    }
+  }
   const editingEdge=graph.relationships.find(edge=>edge.id===edgeId);
   const source=graph.objects.find(object=>object.id===(editingEdge?.sourceId||sourceId));
   const target=graph.objects.find(object=>object.id===(editingEdge?.targetId||targetId));
   // The viewport clips the drawing, not the page. Leave drawing room beyond
   // every node, including filtered ones, so panning does not move the bounds.
   const width=Math.max(viewportSize.width*2/zoom,...graph.objects.map(object=>points[object.id].x+CARD_WIDTH+CANVAS_GUTTER));
-  const height=Math.max(viewportSize.height*2/zoom,...graph.objects.map(object=>points[object.id].y+CARD_HEIGHT+CANVAS_GUTTER));
+  const height=Math.max(viewportSize.height*2/zoom,...graph.objects.map(object=>points[object.id].y+nodeHeight(object)+CANVAS_GUTTER));
   const worldPoint=(event:{clientX:number;clientY:number})=>{
     const viewport=viewportRef.current!,rect=viewport.getBoundingClientRect();
     return{x:(event.clientX-rect.left+viewport.scrollLeft)/zoom,y:(event.clientY-rect.top+viewport.scrollTop-RAIL_SPACE)/zoom};
@@ -125,7 +142,7 @@ export default function MarketMapCanvas({objects,focusObjectId,onView,onOpen,onI
   const fitAll=()=>{
     if(!objects.length){changeZoom(1,{x:viewportSize.width/2,y:viewportSize.height/2});return;}
     const minX=Math.min(...objects.map(object=>points[object.id].x)),minY=Math.min(...objects.map(object=>points[object.id].y));
-    const maxX=Math.max(...objects.map(object=>points[object.id].x+CARD_WIDTH)),maxY=Math.max(...objects.map(object=>points[object.id].y+CARD_HEIGHT));
+    const maxX=Math.max(...objects.map(object=>points[object.id].x+CARD_WIDTH)),maxY=Math.max(...objects.map(object=>points[object.id].y+nodeHeight(object)));
     changeZoom(Math.min(1,(viewportSize.width-64)/(maxX-minX),(viewportSize.height-RAIL_SPACE-64)/(maxY-minY)),{x:(minX+maxX)/2,y:(minY+maxY)/2});
   };
   const cancelConnection=()=>{connector.current=null;stopEdgePan();setSourceId(null);setTargetId(null);setEdgeId(null);setConnectionPoint(null);setLinkChoices([]);setChoiceMessage('');};
@@ -194,7 +211,7 @@ export default function MarketMapCanvas({objects,focusObjectId,onView,onOpen,onI
     if(!menu||!viewport||!source||!target)return;
     const a=points[source.id],b=points[target.id];
     const left=clamp((a.x+b.x+CARD_WIDTH)/2*zoom-viewport.scrollLeft-menu.offsetWidth/2,8,Math.max(8,viewport.clientWidth-menu.offsetWidth-8));
-    const top=clamp((b.y+CARD_HEIGHT)*zoom-viewport.scrollTop+8,8,Math.max(8,viewport.clientHeight-menu.offsetHeight-8));
+    const top=clamp((b.y+nodeHeight(target))*zoom-viewport.scrollTop+8,8,Math.max(8,viewport.clientHeight-menu.offsetHeight-8));
     setMenuPosition(previous=>previous.left===left&&previous.top===top?previous:{left,top});
   };
   useLayoutEffect(positionConnectionMenu,[source?.id,target?.id,linkChoices,choiceMessage,loadingChoices,zoom,viewportSize]);
@@ -263,21 +280,28 @@ export default function MarketMapCanvas({objects,focusObjectId,onView,onOpen,onI
           <defs><marker id={marker} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z"/></marker></defs>
           {relationships.map(edge=>{
             const a=points[edge.sourceId],b=points[edge.targetId],right=b.x>=a.x;
-            const x1=a.x+(right?CARD_WIDTH:0),x2=b.x+(right?0:CARD_WIDTH),y1=a.y+CARD_HEIGHT/2,y2=b.y+CARD_HEIGHT/2,bend=Math.max(44,Math.abs(x2-x1)/2),sign=right?1:-1;
+            const x1=a.x+(right?CARD_WIDTH:0),x2=b.x+(right?0:CARD_WIDTH),y1=a.y+nodeHeight(graph.objects.find(object=>object.id===edge.sourceId))/2,y2=b.y+nodeHeight(graph.objects.find(object=>object.id===edge.targetId))/2,bend=Math.max(44,Math.abs(x2-x1)/2),sign=right?1:-1;
             const d=`M${x1},${y1} C${x1+sign*bend},${y1} ${x2-sign*bend},${y2} ${x2},${y2}`;
             const label=ontology?.relationshipTypes.find(type=>type.id===edge.type)?.label||edge.type;
             const open=()=>{cancelConnection();setEdgeId(edge.id);};
-            return <g key={edge.id} className={`pm-canvas-edge${edge.status==='Failed'?' is-failed':''}${edgeId===edge.id?' is-selected':''}`} role="button" tabIndex={0} aria-label={`Edit relationship: ${label}`} onClick={event=>{event.stopPropagation();open();}} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();open();}}}>
+            return <g key={edge.id} className={`pm-canvas-edge${edge.status==='Failed'?' is-failed':''}${edgeId===edge.id?' is-selected':''}${traceEdges.has(edge.id)?' is-evidence-path':''}`} role="button" tabIndex={0} aria-label={`Edit relationship: ${label}`} onClick={event=>{event.stopPropagation();open();}} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();open();}}}>
               <path className="pm-edge-hit" d={d}/><path d={d} markerEnd={`url(#${marker})`}/><text x={(x1+x2)/2} y={(y1+y2)/2-8} textAnchor="middle">{label}{edge.priority?` · ${edge.priority}`:''}{edge.status==='Failed'?' · Failed':''}</text>
             </g>;
           })}
-          {source&&connectionPoint&&<path className="pm-edge-pending" d={`M${points[source.id].x+CARD_WIDTH},${points[source.id].y+CARD_HEIGHT/2} L${connectionPoint.x},${connectionPoint.y}`}/>}
+          {source&&connectionPoint&&<path className="pm-edge-pending" d={`M${points[source.id].x+CARD_WIDTH},${points[source.id].y+nodeHeight(source)/2} L${connectionPoint.x},${connectionPoint.y}`}/>}
         </svg>
         {objects.map(object=>{
           const definition=ontology?.objectTypes.find(type=>type.id===object.type),point=points[object.id];
           const summary=definition?.card?.summaryFields.map(key=>object.properties[key]).find(value=>value&&String(value).trim());
-          return <article key={object.id} data-canvas-object={object.id} className={`pm-canvas-node${object.hypothetical?' is-hypothesis':''}${selectedId===object.id?' is-selected':''}${source?.id===object.id?' is-connecting':''}`} data-market-object={object.type} style={{left:point.x,top:point.y,'--pm-blue':definition?.colour} as CSSProperties}>
-            <button className="pm-canvas-node-handle" type="button" onPointerDown={event=>startDrag(event,object)} onPointerMove={moveDrag} onPointerUp={event=>void finishDrag(event)} onPointerCancel={()=>{drag.current=null;stopEdgePan();setDragging(null);}} onClick={()=>chooseObject(object)} onDoubleClick={()=>{if(!source&&Date.now()-lastDragAt.current>350){select(object.id);onView(object);}}} title={`${object.name} · Double-click to view, drag to move`} aria-label={`${object.name} — double-click or Enter to view`} aria-pressed={selectedId===object.id}><small>{definition?.name||object.type} · {object.timeframe}<span className="pm-node-id">{object.id}</span></small><strong>{summary?String(summary):object.name}</strong>{summary&&object.name!==definition?.name&&<span className="pm-node-name">{object.name}</span>}</button>
+          const library=object.type==='strategy'?strategies.find(item=>item.id===object.properties.strategyId):undefined;
+          const variant=library?.variants.find(item=>item.id===object.properties.variantId);
+          const decisionCard=['strategy','setup'].includes(object.type);
+          const title=decisionCard?object.name:summary?String(summary):object.name;
+          const entry=object.properties.entry;
+          const detail=object.type==='strategy'?library?.summary||object.notes:object.type==='setup'?(typeof entry==='object'&&!Array.isArray(entry)?conditionText(entry as Condition,graph,ontology):String(entry||'')):'';
+          const subline=object.type==='strategy'?variant?.name||String(object.properties.variantId||''):String(object.properties.direction||'');
+          return <article key={object.id} data-canvas-object={object.id} className={`pm-canvas-node${object.hypothetical?' is-hypothesis':''}${selectedId===object.id?' is-selected':''}${source?.id===object.id?' is-connecting':''}${traceObjects.has(object.id)?' is-evidence-path':''}`} data-market-object={object.type} style={{left:point.x,top:point.y,'--pm-blue':definition?.colour,'--pm-node-height':`${nodeHeight(object)}px`} as CSSProperties}>
+            <button className="pm-canvas-node-handle" type="button" onPointerDown={event=>startDrag(event,object)} onPointerMove={moveDrag} onPointerUp={event=>void finishDrag(event)} onPointerCancel={()=>{drag.current=null;stopEdgePan();setDragging(null);}} onClick={()=>chooseObject(object)} onDoubleClick={()=>{if(!source&&Date.now()-lastDragAt.current>350){select(object.id);onView(object);}}} title={`${object.name} · Double-click to view, drag to move`} aria-label={`${object.name} — double-click or Enter to view`} aria-pressed={selectedId===object.id}><small>{definition?.name||object.type} · {object.timeframe}<span className="pm-node-id">{object.id}</span></small><strong>{title}</strong>{decisionCard?<>{subline&&<span className="pm-node-name">{subline}</span>}{detail&&<span className="pm-node-premise" title={detail}>{detail}</span>}</>:summary&&object.name!==definition?.name&&<span className="pm-node-name">{object.name}</span>}</button>
             <button type="button" className="pm-canvas-port" aria-label={`Connect ${object.name}`} title="Drag to another object to connect" disabled={busy||saving||object.type==='trade'} onPointerDown={event=>beginConnection(event,object)} onPointerMove={moveConnection} onPointerUp={finishConnection} onPointerCancel={cancelConnection} onClick={event=>{if(event.detail===0&&object.type!=='trade'){cancelConnection();setSourceId(object.id);select(object.id);}}}/>
             <div className="pm-canvas-node-bottom"><span>{object.hypothetical?'Hypothesis':object.reviewRequired?'Review required':object.status}</span><div><button type="button" title="Open object" aria-label={`Open ${object.name}`} onClick={()=>onView(object)}>↗</button><button type="button" title="Edit properties" aria-label={`Edit ${object.name}`} onClick={()=>onOpen(object)}>✎</button><button type="button" disabled={busy||saving} title="Delete object" aria-label={`Delete ${object.name}`} onClick={()=>onDelete(object.id)}>×</button></div></div>
           </article>;

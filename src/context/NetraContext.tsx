@@ -385,6 +385,7 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
   const modelConfig = useSelector((s: RootState) => s.model.modelConfig);
   const currentModel = useSelector((s: RootState) => s.model.currentModel);
   const isLoggingIn = useSelector((s: RootState) => s.session.isLoggingIn);
+  const session = useSelector((s: RootState) => s.session.session);
 
   // ─── Dark mode side-effect ───────────────────────────��─────────────
   useEffect(() => {
@@ -399,7 +400,7 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
   const persistencePreserveH1ProposalRef = useRef(false);
 
   useEffect(() => {
-    if (activeSessionId && persistenceRevision > 0) {
+    if (session && activeSessionId && persistenceRevision > 0) {
       const clearAfter = persistenceClearAfterRef.current;
       const preserveH1Proposal = persistencePreserveH1ProposalRef.current;
       persistenceClearAfterRef.current = null;
@@ -415,7 +416,7 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [persistenceRevision, activeSessionId]);
 
-  // ─── Boot: load models (always) + system data (auth only) ──────────
+  // Public pages render independently; private configuration loads after sign-in.
 
   // Parses a models_config response (from API or static file) into a flat list.
   const parseModelsConfig = (data: { providers?: Array<{ provider: string; models: Array<{ id: string; name: string; cost: string; tags: string[] }> }>; tactical_provider?: string }) => {
@@ -454,7 +455,8 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/models`)
+    if (!session?.userName) return;
+    fetch(`${API_BASE}/api/models`, { headers: getAuthHeaders(), credentials: 'include' })
       .then((res) => {
         if (!res.ok) throw new Error(`${res.status}`);
         return res.json();
@@ -481,15 +483,14 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
           });
       });
 
-    fetch(`${API_BASE}/api/system-data`, { headers: getAuthHeaders() })
-      .then((res) => res.json())
+    fetch(`${API_BASE}/api/system-data`, { headers: getAuthHeaders(), credentials: 'include' })
+      .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
       .then((data: SysData) => dispatch(setSysDataAction(data)))
       .catch(() => { if (import.meta.env.DEV) console.error('Engine Offline'); });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [session?.userName]);
 
   // ─── Fetch logs + analytics when session or model changes ──────────
-  const session = useSelector((s: RootState) => s.session.session);
   useEffect(() => {
     if (session) {
       logs_.fetchLogs(currentModel);
@@ -518,7 +519,7 @@ export function NetraProvider({ children }: { children: React.ReactNode }) {
   }, [activeEditLog?.id, activeSessionId, restoreSessionById, session]);
 
   useEffect(() => {
-    if (!activeEditLog?.id || Object.keys(editFormData).length === 0) return;
+    if (!session || !activeEditLog?.id || Object.keys(editFormData).length === 0) return;
     const timer = setTimeout(() => {
       fetch(`${API_BASE}/api/logs/${encodeURIComponent(activeEditLog.id)}`, {
         method: 'PUT',
