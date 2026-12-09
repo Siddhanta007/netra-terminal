@@ -1,3 +1,4 @@
+import StrategyVariantDetails from './StrategyVariantDetails';
 import {useEffect,useState,type ReactNode} from 'react';
 import {useNetra} from '@/context/NetraContext';
 import {useNetraUtils} from '@/hooks/useNetraUtils';
@@ -18,7 +19,7 @@ import type {MarketObject} from './types';
 export default function MarketObjectView({object,onEdit,onOpen,onClose,propertyEditor,initialMethod,nameEditor,actions}: {
   object:MarketObject;onEdit:()=>void;onOpen:(object:MarketObject)=>void;onClose:()=>void;propertyEditor?:ReactNode|((actionsHost:HTMLElement|null)=>ReactNode);initialMethod?:string;nameEditor?:ReactNode;actions?:ReactNode;
 }) {
-  const {graph,ontology,operate,strategies}=useMarketMap();
+  const {graph,saved,ontology,operate,strategies,attachMayaSetup}=useMarketMap();
   const [tab,setTab]=useState(initialMethod ? 'events' : 'properties');
   const [eventMethod,setEventMethod]=useState(initialMethod || '');
   const [evaluation,setEvaluation]=useState<Record<string,{result:string}>|null>(null);
@@ -78,6 +79,10 @@ export default function MarketObjectView({object,onEdit,onOpen,onClose,propertyE
     <div className="pm-inspector-rail-name">{nameEditor || <span className="pm-inspector-name">{object.name}</span>}</div>
     <div className="pm-inspector-rail-controls">
     <nav className="pm-inspector-tabs" aria-label="Object inspector">{tabs.map(id=><button key={id} type="button" aria-pressed={tab===id} onClick={()=>setTab(id)}>{id[0].toUpperCase()+id.slice(1)}</button>)}</nav>
+    {object.type === 'setup' && <button type="button" className="pm-button"
+      disabled={!saved.objects.some(item => item.id === object.id && item.type === 'setup')}
+      title="Attach the saved setup to Maya"
+      onClick={() => { attachMayaSetup(object.id); onClose(); }}>Ask Maya</button>}
     {actions || <div className="pm-editor-heading-controls">
       {tab==='properties'&&typeof propertyEditor==='function'&&<div className="pm-setup-header-actions" ref={setEditorActionsHost}/>}
       {!propertyEditor&&<button type="button" className="pm-button" onClick={()=>{setTab('properties');onEdit();}}>Edit</button>}
@@ -101,8 +106,8 @@ export default function MarketObjectView({object,onEdit,onOpen,onClose,propertyE
       {object.type==='strategy'&&<section className="pm-playbook-read">
         <div className="pm-strategy-meta"><span>{String(object.properties.strategyVersion||'')}</span><span>{variant?.name||String(object.properties.variantId||'No variant selected')}</span></div>
         {library?.summary&&<p className="pm-playbook-premise">{library.summary}</p>}
-        {variant?.summary&&<p>{variant.summary}</p>}
-        {!!library?.operator_checks?.length&&<><h4>Conditions to observe</h4><ol className="pm-strategy-checks">{library.operator_checks.map((check,index)=><li key={index}>{check}</li>)}</ol></>}
+        {!!library?.operator_checks?.length&&<><h4>Required evidence</h4><ul className="pm-strategy-checks">{library.operator_checks.map((check,index)=><li key={index}>{check}</li>)}</ul></>}
+        <StrategyVariantDetails variant={variant} />
         {!!library?.warnings?.length&&<details className="pm-playbook-section"><summary>Playbook notes</summary>{library.warnings.map((warning,index)=><p key={index}>{warning}</p>)}</details>}
         {!!linkedSetups.length&&<div className="pm-playbook-section"><h4>Linked opportunities</h4>{linkedSetups.map(item=><button key={item.id} type="button" className="pm-view-link" onClick={()=>onOpen(item)}>{item.name}<small>{item.status} ↗</small></button>)}</div>}
         {!library&&<p className="pm-view-muted">Library details are unavailable. The saved strategy reference is preserved.</p>}

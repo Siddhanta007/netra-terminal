@@ -31,6 +31,7 @@ type Event = {
   agents_invoked?: string[];
   reasoning_steps?: unknown;
   evidence?: unknown;
+  setup_focus?: { name: string; setup_id: string; market_revision: number };
   created_at: string;
 };
 
@@ -92,9 +93,11 @@ interface Props {
   canvasHeader?: (state: { clear: () => void; clearing: boolean; canClear: boolean }) => ReactNode;
   emptyState?: (compose: (message: string) => void) => ReactNode;
   integratedComposer?: boolean;
+  setupFocus?: { setup_id: string; market_revision: number };
+  composerContext?: (busy: boolean) => ReactNode;
 }
 
-export default function TerminalAI({ sessionId, header, summaryBar, controls, actionRail, attachments, visualContext, onAddAttachments, onRemoveAttachment, activeAgent, workspace = 'pinaka', holdingId, packageId, packageVersion, activityEvents = [], canvasContent, canvasRevision, canvasHeader, emptyState, integratedComposer = false }: Props) {
+export default function TerminalAI({ sessionId, header, summaryBar, controls, actionRail, attachments, visualContext, onAddAttachments, onRemoveAttachment, activeAgent, workspace = 'pinaka', holdingId, packageId, packageVersion, activityEvents = [], canvasContent, canvasRevision, canvasHeader, emptyState, integratedComposer = false, setupFocus, composerContext }: Props) {
   const { getAuthHeaders, getActiveModel } = useNetraUtils();
   const modelConfig = useSelector((state: RootState) => state.model.modelConfig);
   const [events, setEvents] = useState<Event[]>([]);
@@ -225,7 +228,7 @@ export default function TerminalAI({ sessionId, header, summaryBar, controls, ac
     try {
       const attachmentContext = await buildAttachmentContext(attachments, visualContext);
       await queue.current;
-      await request('/messages', { message, agent_id: agentId || undefined, attachment_context: attachmentContext, provider, llm_config: { ...modelConfig, model_id }, ...(workspace === 'portfolio' ? { holding_id: holdingId || null } : workspace === 'trishul' ? { package_id: packageId || null, package_version: packageVersion || null } : {}) });
+      await request('/messages', { message, agent_id: agentId || undefined, attachment_context: attachmentContext, ...(setupFocus ? { setup_focus: setupFocus } : {}), provider, llm_config: { ...modelConfig, model_id }, ...(workspace === 'portfolio' ? { holding_id: holdingId || null } : workspace === 'trishul' ? { package_id: packageId || null, package_version: packageVersion || null } : {}) });
     } catch (err) {
       if (mounted.current) {
         setError((err as Error).message);
@@ -299,6 +302,7 @@ export default function TerminalAI({ sessionId, header, summaryBar, controls, ac
           <header>
             <span className="terminal-ai-entry-identity">
               <strong>{event.kind === 'activity' || event.kind === 'workflow' ? event.name : event.role === 'user' ? 'You' : 'Maya'}</strong>
+              {event.setup_focus && <small title={`${event.setup_focus.setup_id} · Revision ${event.setup_focus.market_revision}`}>Setup · {event.setup_focus.name}</small>}
               {event.kind === 'workflow' && <small>{event.output?.result_type === 'portfolio_notebook' ? 'Strategy run' : 'Specialist'}</small>}
             </span>
             <time dateTime={event.created_at}>{localTime(event.created_at)}</time>
@@ -328,6 +332,7 @@ export default function TerminalAI({ sessionId, header, summaryBar, controls, ac
       {!integratedComposer && (typeof controls === 'function' ? controls(busy || loading || clearing) : controls)}
       <div className="terminal-ai-command-deck">
         <form onSubmit={event => { event.preventDefault(); void send(); }}>
+          {composerContext?.(busy)}
           {attachments.length > 0 && <div className="terminal-ai-attachments" aria-label="Attached files">
             {attachments.map((file, index) => <span key={`${file.name}-${file.lastModified}-${index}`} title={file.name}>
               <i aria-hidden="true">{isImageAttachment(file) ? 'IMG' : 'FILE'}</i><b>{file.name}</b>

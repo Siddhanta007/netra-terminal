@@ -6,11 +6,11 @@ import { emptyMap, MARKET_MEMORY_EVENT, type MarketGraph, type MarketObject, typ
 import './market-workspace.css';
 
 type Result = { graph: MarketGraph; objectId?: string; path?: {objects: MarketObject[]} | null; evaluation?: Record<string,{result:string}> };
-type MarketContextValue = { graph: MarketGraph; saved: MarketGraph; ontology: Ontology | null; dirty: boolean; busy: boolean; saving: boolean; strategies: LibraryStrategy[]; selectedId: string | null; select: (id: string | null) => void; operate: (operation: Record<string, unknown>) => Promise<Result | null>; save: () => Promise<void>; reset: () => void; edit: (object: MarketObject) => void; undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean };
+type MarketContextValue = { graph: MarketGraph; saved: MarketGraph; ontology: Ontology | null; dirty: boolean; busy: boolean; saving: boolean; strategies: LibraryStrategy[]; selectedId: string | null; mayaSetupId: string | null; attachMayaSetup: (id: string | null) => void; select: (id: string | null) => void; operate: (operation: Record<string, unknown>) => Promise<Result | null>; save: () => Promise<void>; reset: () => void; edit: (object: MarketObject) => void; undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean };
 const Context = createContext<MarketContextValue | null>(null);
 export function useMarketMap() { const value = useContext(Context); if (!value) throw new Error('Market Map provider is missing'); return value; }
 
-export default function MarketMapProvider({children}: {children: ReactNode}) {
+export default function MarketMapProvider({children, onOpenMaya}: {children: ReactNode; onOpenMaya: () => void}) {
   const {SYSTEM_DATA, selections, setSelections, activeSessionId, session, tradeName, showToast} = useNetra();
   const {getAuthHeaders} = useNetraUtils();
   const suppliedOntology = (SYSTEM_DATA as unknown as {marketOntology?: Ontology}).marketOntology || null;
@@ -32,6 +32,11 @@ export default function MarketMapProvider({children}: {children: ReactNode}) {
   const fromServer = selections.executionObservations?.marketMap as MarketGraph | undefined;
   const initial = fromServer || emptyMap(session?.assetName || '', tradeName);
   const [saved, setSaved] = useState<MarketGraph>(initial);
+  const [mayaSetupId, setMayaSetupId] = useState<string | null>(null);
+  const attachMayaSetup = (id: string | null) => {
+    setMayaSetupId(id);
+    if (id) onOpenMaya();
+  };
   const [graph, setGraph] = useState<MarketGraph>(initial);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -157,5 +162,5 @@ export default function MarketMapProvider({children}: {children: ReactNode}) {
   };
   const reset = () => { if (!lock.current) {graphRef.current=saved;setGraph(saved); setDirty(false); select(null);clearHistory(); localStorage.removeItem(draftKey);} };
   const edit = useCallback((object: MarketObject) => {select(object.id); window.dispatchEvent(new CustomEvent('netra:edit-market-object', {detail:{id:object.id}}));}, []);
-  return <Context.Provider value={{graph,saved,ontology,dirty,busy,saving,strategies,selectedId,select,operate,save,reset,edit,undo,redo,...historyState}}>{children}</Context.Provider>;
+  return <Context.Provider value={{graph,saved,ontology,dirty,busy,saving,strategies,selectedId,mayaSetupId,attachMayaSetup,select,operate,save,reset,edit,undo,redo,...historyState}}>{children}</Context.Provider>;
 }

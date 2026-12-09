@@ -830,3 +830,13 @@
 @container pm-toolbox (max-width:560px) {
   .pm-dimension-fields-row { grid-template-columns:minmax(0,1fr); }
 }
+
+.pm-strategy-execution {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px 18px;
+  margin: 12px 0;
+}
+.pm-strategy-execution > div { border-top: 1px solid var(--pm-line); padding-top: 8px; }
+.pm-strategy-execution dt { font-size: 11px; font-weight: 650; }
+.pm-strategy-execution dd { margin: 4px 0 0; font-size: 12px; line-height: 1.55; }

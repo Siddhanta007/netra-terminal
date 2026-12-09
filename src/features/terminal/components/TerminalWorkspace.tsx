@@ -1,3 +1,5 @@
+import { useMarketMap } from '@/features/pinaka/market/MarketMapContext';
+import MayaSetupPicker from './MayaSetupPicker';
 import { SectionNavigationContext } from '@/components/UI/SectionActionButton';
 import { Children, cloneElement, isValidElement, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -28,6 +30,7 @@ interface Props {
 
 export default function TerminalWorkspace({ children, analysis, aiTools, tradeDock, mayaControlsHost, canvasOnly=false, canvasWidth, mayaVisible=true, onCanvasWidthChange, contextReady, regimeReady, environmentReady, alphaReady }: Props) {
   const ctx = useNetra();
+  const { saved, mayaSetupId, attachMayaSetup } = useMarketMap();
   const { getAuthHeaders } = useNetraUtils();
   const [error, setError] = useState('');
   const [mobilePane, setMobilePane] = useState('operator');
@@ -161,6 +164,9 @@ export default function TerminalWorkspace({ children, analysis, aiTools, tradeDo
             </button>
           </section>
         )}
+        setupFocus={mayaSetupId ? { setup_id: mayaSetupId, market_revision: saved.revision } : undefined}
+        composerContext={busy => <MayaSetupPicker objects={saved.objects} asset={saved.market.asset}
+          selectedId={mayaSetupId} onSelect={attachMayaSetup} disabled={busy} />}
         activeAgent={activeAgent}
         attachments={ctx.uploadedVisionFiles} visualContext={ctx.imageDescription}
         onAddAttachments={files => {

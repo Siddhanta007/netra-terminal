@@ -1,3 +1,4 @@
+import StrategyVariantDetails from './StrategyVariantDetails';
 import { useId, useState, type KeyboardEvent } from 'react';
 import { useMarketMap } from './MarketMapContext';
 import type { MarketObject } from './types';
@@ -18,6 +19,7 @@ export default function StrategyObjectEditor({object,inline=false,onClose,onAppl
   const card=strategies.find(strategy=>strategy.id===strategyId);
   const linked=!!object&&graph.relationships.some(relation=>relation.type==='uses_strategy'&&relation.targetId===object.id);
   const variant=card?.variants.find(item=>item.id===variantId);
+  const version = object?.properties.strategyId === card?.id ? String(object?.properties.strategyVersion || card?.version || '') : card?.version;
   const choose=(id:string)=>{if(linked)return;setStrategyId(id);setVariantId('');setNotes('');};
   const reset=()=>{setProjected(!!object?.hypothetical);setStrategyId(String(object?.properties.strategyId||''));setVariantId(String(object?.properties.variantId||''));setNotes(object?.notes||'');setTimeframe(object?.timeframe||localStorage.getItem('pinaka:workbench-timeframe')||'HOURLY');};
   const changeTimeframe=(value:string)=>{setTimeframe(value);localStorage.setItem('pinaka:workbench-timeframe',value);};
@@ -58,13 +60,14 @@ export default function StrategyObjectEditor({object,inline=false,onClose,onAppl
     <div id={detailId}>
     {card?<div className="pm-strategy-detail">
       <h3 className="pm-strategy-title">{card.name}</h3>
-      <div className="pm-strategy-meta"><span>{card.id} · {object?.properties.strategyId===card.id ? object.properties.strategyVersion||card.version : card.version}</span></div>
-      <div className="pm-strategy-meta"><span>{card.category}</span><span>{card.timeframes?.join(' · ')}</span><span>{card.directions?.join(' / ')}</span></div>
+      <div className="pm-strategy-meta"><span>{card.id} · v{version}</span><span>{card.timeframes?.join(' · ')}</span></div>
       {card.summary&&<p className="pm-playbook-premise">{card.summary}</p>}
-      {!!card.variants.length&&<fieldset className="pm-property"><legend>Variant</legend><div className="pm-variant-rail" role="group" aria-label="Strategy variant">{card.variants.map(item=><button type="button" key={item.id} disabled={linked} aria-pressed={variantId===item.id} onClick={()=>setVariantId(variantId===item.id?'':item.id)}>{item.name}</button>)}</div>{variant?.summary&&<p className="pm-variant-description">{variant.summary}</p>}</fieldset>}
+      {!!card.operator_checks?.length&&<section className="pm-playbook-section"><h4>Required evidence</h4><ul className="pm-strategy-checks">{card.operator_checks.map(check=><li key={check}>{check}</li>)}</ul></section>}
+      {!!card.variants.length&&<fieldset className="pm-property"><legend>Execution variant</legend><div className="pm-variant-rail" role="group" aria-label="Strategy variant">{card.variants.map(item=><button type="button" key={item.id} disabled={linked} aria-pressed={variantId===item.id} onClick={()=>setVariantId(variantId===item.id?'':item.id)}>{item.name}</button>)}</div>
+        {variant ? <StrategyVariantDetails variant={variant} /> : <p className="pm-variant-description">Select a variant to see how it activates and resolves.</p>}
+      </fieldset>}
       {linked&&<p className="pm-setup-hint">Linked setups retain this playbook and variant.</p>}
-      {!!card.operator_checks?.length&&<section className="pm-playbook-section"><h4>Conditions to observe</h4><ol className="pm-strategy-checks">{card.operator_checks.map((check,index)=><li key={index}>{check}</li>)}</ol></section>}
-      {!!card.warnings?.length&&<details className="pm-playbook-section"><summary>Playbook notes</summary><div className="pm-strategy-warnings">{card.warnings.map((warning,index)=><p key={index}>{warning}</p>)}</div></details>}
+      {!!card.warnings?.length&&<div className="pm-strategy-warnings">{card.warnings.map(warning=><p key={warning}>{warning}</p>)}</div>}
       <label className="pm-note pm-object-flow-note">Strategy notes<textarea rows={2} value={notes} placeholder="Notes for this playbook…" onChange={event=>setNotes(event.target.value)}/></label>
     </div>:<p className="pm-editor-empty">{strategies.length?'Choose a strategy from the list.':'No strategies available.'}</p>}
     </div>

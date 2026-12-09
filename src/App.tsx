@@ -950,7 +950,7 @@ function NetraTerminal() {
                 </div>
               ) : (
                 /* PINAKA EXECUTION VIEW */
-                <MarketMapProvider key={activeSessionId}>
+                <MarketMapProvider key={activeSessionId} onOpenMaya={() => setPinakaMayaVisible(true)}>
                 <TerminalWorkspace
                   canvasOnly
                   canvasWidth={pinakaCanvasWidth}
