@@ -41,6 +41,7 @@ export default function PinakaTerminalHeader(props: Props) {
     </div>
     <div className="pk-header-divider" aria-hidden="true" hidden={!props.mayaVisible}/>
     <div className="pk-header-maya" aria-label="Maya controls" hidden={!props.mayaVisible}>
+      <strong className="pk-header-maya-title"><span aria-hidden="true">✦</span>Maya</strong>
       <div ref={props.mayaControlsRef} className="pk-header-maya-actions"/>
     </div>
   </div>;

@@ -14,10 +14,8 @@ import { setPrepStep, setActiveView, setIsLoggerOpen, setRouteDarkMode } from '.
 import { setRulesAcknowledged } from './store/slices/analysisSlice';
 import { API_BASE } from './utils/constants';
 import { getAccessToken } from './utils/authToken';
-import PublicSite from './components/Auth/PublicSite';
 import { signInDestination } from './utils/authNavigation';
 import GlobalOverlay from './components/Layout/GlobalOverlay';
-import MayaChatPanel from './components/Layout/MayaChatPanel';
 import TerminalWorkspace from './features/terminal/components/TerminalWorkspace';
 import {
   ObservationCanvas,
@@ -25,19 +23,11 @@ import {
 import { TradeDock } from './features/trades';
 import MarketMapProvider from './features/pinaka/market/MarketMapContext';
 import PinakaTerminalHeader from './features/pinaka/market/PinakaTerminalHeader';
-import ProfilePage from './pages/ProfilePage';
-import AboutPage from './pages/AboutPage';
-import PortfolioPage from './pages/PortfolioPage';
-import ProfileHistoryPage from './pages/ProfileHistoryPage';
-import AmyaPage from './pages/AmyaPage';
 import { TerminalActivityDock } from './components/UI/TerminalActivityDock';
 import { PageLoadingSpinner } from './components/UI/LoadingSpinners';
 import { TerminalPhaseCard } from './components/UI/TerminalPrimitives';
-import HomePage from './pages/HomePage';
-import MayaPage from './pages/MayaPage';
 import PlatformNavigation from './components/Layout/PlatformNavigation';
 import HeaderAccountMenu from './components/Layout/HeaderAccountMenu';
-import ModelPage from './pages/ModelPage';
 import { MODEL_DATA } from './utils/modelData';
 import { TimeInput, NumInput, PageCorners } from './app/widgets';
 import { TERMINAL_STATS_EVENT, computeTerminalSessionStats, tradeCardsStorageKey } from './features/trades/helpers';
@@ -48,6 +38,16 @@ import { canonicalPagePath } from './utils/pageRoutes';
 import type { TradeLog } from './types';
 
 const FULL_ACCESS_PAGES = ["home", "pinaka", "trishul", "amya", "about", "portfolio"];
+const PublicSite = React.lazy(() => import('./components/Auth/PublicSite'));
+const ProfilePage = React.lazy(() => import('./pages/ProfilePage'));
+const AboutPage = React.lazy(() => import('./pages/AboutPage'));
+const PortfolioPage = React.lazy(() => import('./pages/PortfolioPage'));
+const ProfileHistoryPage = React.lazy(() => import('./pages/ProfileHistoryPage'));
+const AmyaPage = React.lazy(() => import('./pages/AmyaPage'));
+const HomePage = React.lazy(() => import('./pages/HomePage'));
+const MayaPage = React.lazy(() => import('./pages/MayaPage'));
+const ModelPage = React.lazy(() => import('./pages/ModelPage'));
+const MayaChatPanel = React.lazy(() => import('./components/Layout/MayaChatPanel'));
 const TrishulTerminal = React.lazy(() => import('./features/trishul/TrishulTerminal'));
 const AmyaTerminal = React.lazy(() => import('./features/amya/AmyaTerminal'));
 const MAYA_CHAT_PANE_DEFAULT_WIDTH = 440;
@@ -124,11 +124,19 @@ function NetraBootLoader() {
   );
 }
 
+function PublicEntry() {
+  return (
+    <React.Suspense fallback={<PageLoadingSpinner label="Loading Netra" />}>
+      <PublicSite />
+    </React.Suspense>
+  );
+}
+
 // ─── Main terminal component ──────────────────────────────────────────────────
 
 export default function App() {
   const session = useSelector((state: RootState) => state.session.session);
-  return session ? <NetraTerminal /> : <PublicSite />;
+  return session ? <NetraTerminal /> : <PublicEntry />;
 }
 
 function NetraTerminal() {
@@ -507,7 +515,7 @@ function NetraTerminal() {
     return <Navigate to={signInDestination(location.pathname, location.search, location.hash)} replace />;
   }
 
-  if (!session) return <PublicSite />;
+  if (!session) return <PublicEntry />;
 
   if (!sysData && !['/home', '/about'].includes(location.pathname)) return <NetraBootLoader />;
 
@@ -741,6 +749,7 @@ function NetraTerminal() {
 
             <main className={prepStep === 1 || prepStep === 5 || prepStep === 3 || prepStep === 4 || activeView === 'profile' || activeView === 'about' || activeView === 'portfolio' || activeView === 'maya' ? '' : 'terminal-main'} style={{ flex: 1, minHeight: 0, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', overflow: 'auto' }}>
 
+              <React.Suspense fallback={<PageLoadingSpinner label="Loading workspace" />}>
               {activeView === 'maya' ? (
                 <MayaPage />
               ) : activeView === 'about' ? (
@@ -961,6 +970,7 @@ function NetraTerminal() {
                 </TerminalWorkspace>
                 </MarketMapProvider>
               )}
+              </React.Suspense>
             </main>
           </div>
         </div>
@@ -1011,7 +1021,11 @@ function NetraTerminal() {
             </div>
           )}
           <div className="maya-chat-sidebar-content">
-            {isAiPaneOpen && <MayaChatPanel onClose={() => setIsAiPaneOpen(false)} />}
+            {isAiPaneOpen && (
+              <React.Suspense fallback={<PageLoadingSpinner label="Loading Maya" />}>
+                <MayaChatPanel onClose={() => setIsAiPaneOpen(false)} />
+              </React.Suspense>
+            )}
           </div>
         </aside>
         )}

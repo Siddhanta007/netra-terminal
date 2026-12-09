@@ -1514,6 +1514,8 @@ export default function UnifiedTradeCard({
                 disabled={tradeEditLocked}
                 style={{ height: `${LEDGER_FIELD_H}px`, boxSizing: 'border-box', background: tradeEditLocked ? 'transparent' : MATTE.field, border: 'none', borderBottom: tradeEditLocked ? `1px solid ${MATTE.line}` : `2px solid ${MATTE.lineStrong}`, outline: 'none', fontFamily: MONO, color: MATTE.ink, fontSize: '13px', fontWeight: 900, padding: '7px 3px 6px', width: '100%', minWidth: 0 }}
               />
+              {card.setupSpotPrice&&<small style={{ color:MATTE.inkSoft,fontFamily:MONO }}>Spot reference · {card.setupSpotPrice}</small>}
+
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '0', borderRight: 'none' }}>
               <span style={{ ...ledgerMiniLabel(), height: `${LEDGER_LABEL_H}px`, display: 'block', lineHeight: `${LEDGER_LABEL_H}px` }}>Trading Mode</span>

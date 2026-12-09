@@ -373,6 +373,10 @@ export interface TradeLog {
     state_revision: number;
     updated_at?: string;
     saved_record_count: number;
+    market_object_count?: number;
+    relationship_count?: number;
+    setup_count?: number;
+    position_count?: number;
     strategy_count: number;
     live_event_count: number;
     draft_trade_count: number;

@@ -16,6 +16,15 @@ import { PageGraphics } from '../components/UI/PageGraphics';
 import { ActionSpinner } from '../components/UI/LoadingSpinners';
 import TrishulInstruments from '../features/trishul/TrishulInstruments';
 
+type ProductTradeStats = {
+  completed_trade_count: number;
+  wins: number;
+  losses: number;
+  breakeven: number;
+  win_rate: number | null;
+  totals: { currency: string; net_pnl: string; charges: string }[];
+};
+
 interface Props {
   model: ModelPageData;
   onBack: () => void;
@@ -49,12 +58,40 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, onV
   const { getAuthHeaders } = useNetraUtils();
   const username = session?.userName || '';
 
-  const [dailyStats, setDailyStats]     = useState<Record<string, any> | null>(null);
-  const [rangeStats, setRangeStats]     = useState<Record<string, any> | null>(null);
   const [statsTab, setStatsTab]         = useState<'today' | 'week' | 'month' | '3month' | 'all'>('all');
   const [statsDate, setStatsDate]       = useState(new Date().toISOString().slice(0, 10));
-  const [statsLoading, setStatsLoading] = useState(false);
   const [statsUser, setStatsUser]       = useState('');
+  const [tradeStats, setTradeStats] = useState<ProductTradeStats | null>(null);
+  const [tradeStatsError, setTradeStatsError] = useState(false);
+
+  useEffect(() => {
+    if (model.id !== 'pinaka' || !username) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams();
+    if (statsUser !== 'all') query.set('operator', statsUser || username);
+    if (statsTab !== 'all') {
+      const from = statsTab === 'today' && statsDate ? new Date(`${statsDate}T00:00:00`) : new Date();
+      from.setHours(0, 0, 0, 0);
+      const until = new Date(from);
+      until.setDate(until.getDate() + 1);
+      if (statsTab !== 'today') from.setDate(from.getDate() - { week: 6, month: 29, '3month': 89 }[statsTab]);
+      query.set('from_at', from.toISOString());
+      query.set('until_at', until.toISOString());
+    }
+    setTradeStats(null);
+    setTradeStatsError(false);
+    fetch(`${API_BASE}/api/ledger/products/pinaka/trade-statistics?${query}`, {
+      headers: getAuthHeaders(), signal: controller.signal,
+    }).then(response => {
+      if (!response.ok) throw new Error('Could not load trade statistics');
+      return response.json() as Promise<ProductTradeStats>;
+    }).then(stats => {
+      if (!controller.signal.aborted) setTradeStats(stats);
+    }).catch(() => {
+      if (!controller.signal.aborted) setTradeStatsError(true);
+    });
+    return () => controller.abort();
+  }, [model.id, username, statsUser, statsDate, statsTab, getAuthHeaders]);
 
   useEffect(() => { if (model.id !== 'trishul') fetchLogs(model.id); }, [model.id, fetchLogs]);
   useEffect(() => {
@@ -82,33 +119,6 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, onV
         if (username) setAvailableUsers([username]);
       });
   }, [username, getAuthHeaders, model.id]);
-
-  useEffect(() => {
-    if (model.id === 'trishul') return;
-    const target = statsUser || username;
-    if (!target) return;
-    const controller = new AbortController();
-    let current = true;
-    setStatsLoading(true);
-    const rangeKey = statsTab === 'today' ? 'week' : statsTab;
-    const headers = getAuthHeaders();
-    Promise.all([
-      fetch(`${API_BASE}/api/stats/daily?model_id=${model.id}&username=${encodeURIComponent(target)}&date=${statsDate}`, { headers, signal: controller.signal }).then(r => r.json()),
-      fetch(`${API_BASE}/api/stats/range?model_id=${model.id}&username=${encodeURIComponent(target)}&range=${rangeKey}`, { headers, signal: controller.signal }).then(r => r.json()),
-    ]).then(([daily, range]) => {
-      if (!current) return;
-      if (String(daily?.model_id || '').toLowerCase() === model.id.toLowerCase()) setDailyStats(daily);
-      if (String(range?.model_id || '').toLowerCase() === model.id.toLowerCase()) setRangeStats(range);
-    }).catch(error => {
-      if (error?.name !== 'AbortError') console.error(error);
-    }).finally(() => {
-      if (current) setStatsLoading(false);
-    });
-    return () => {
-      current = false;
-      controller.abort();
-    };
-  }, [model.id, statsUser, username, statsDate, statsTab, getAuthHeaders]);
 
   const slide = model.slides[slideIdx];
   const { color } = model;
@@ -138,7 +148,6 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, onV
     );
   };
 
-  const getSessionCommand = (log: TradeLog) => String(log.phase6?.command || log.session_state?.finalCommand || '—');
   const getSessionSummary = (log: TradeLog) => log.session_summary || {
     schema_version: String(log.schema_version || 'phase3.app.v1'),
     state_revision: Number(log.state_revision || 0),
@@ -169,7 +178,12 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, onV
     return new Date(timestamp) >= from && new Date(timestamp) <= today;
   };
 
-  const filteredLogs = modelTradeLogs
+  const scopedLogs = modelTradeLogs.filter(log => {
+    const selectedUser = (statsUser || username).toLowerCase();
+    return (!selectedUser || selectedUser === 'all' || getLogOperator(log).toLowerCase() === selectedUser)
+      && isWithinSelectedRange(log.timestamp);
+  });
+  const filteredLogs = scopedLogs
     .filter(l => {
       if (search) {
         const s = search.toLowerCase();
@@ -178,19 +192,13 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, onV
         const creator = getLogOperator(l).toLowerCase();
         if (!asset.includes(s) && !creator.includes(s) && !summary.schema_version.toLowerCase().includes(s) && !fmtDate(summary.updated_at || l.timestamp).toLowerCase().includes(s) && !(l.name || '').toLowerCase().includes(s)) return false;
       }
-      const selectedUser = statsUser || username;
-      if (selectedUser && selectedUser !== 'all') {
-        const creator = getLogOperator(l).toLowerCase();
-        if (creator !== selectedUser.toLowerCase()) return false;
-      }
-      if (!isWithinSelectedRange(l.timestamp)) return false;
       return true;
     })
     .sort((a, b) => {
       let va: string | number = 0, vb: string | number = 0;
       if (sortCol === 'date') { va = new Date(getSessionSummary(a).updated_at || a.timestamp).getTime(); vb = new Date(getSessionSummary(b).updated_at || b.timestamp).getTime(); }
       else if (sortCol === 'asset') { va = getLogAsset(a); vb = getLogAsset(b); }
-      else if (sortCol === 'saved') { va = getSessionSummary(a).saved_record_count; vb = getSessionSummary(b).saved_record_count; }
+      else if (sortCol === 'saved') { va = (a.session_summary?.market_object_count ?? -1); vb = (b.session_summary?.market_object_count ?? -1); }
       else if (sortCol === 'strategies') { va = getSessionSummary(a).strategy_count; vb = getSessionSummary(b).strategy_count; }
       else if (sortCol === 'events') { va = getSessionSummary(a).live_event_count; vb = getSessionSummary(b).live_event_count; }
       else if (sortCol === 'drafts') { va = getSessionSummary(a).draft_trade_count; vb = getSessionSummary(b).draft_trade_count; }
@@ -202,12 +210,18 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, onV
       return 0;
     });
 
-  const commandCounts = modelTradeLogs.reduce<Record<string, number>>((counts, log) => {
-    const command = getSessionCommand(log).toUpperCase();
-    if (command !== '—') counts[command] = (counts[command] || 0) + 1;
-    return counts;
-  }, {});
-  const commandEntries = Object.entries(commandCounts).sort((a, b) => b[1] - a[1]);
+  const moneyTotals = (key: 'net_pnl' | 'charges') => tradeStats?.totals.map(total =>
+    new Intl.NumberFormat('en-IN', { style: 'currency', currency: total.currency }).format(Number(total[key]))
+  ).join(' / ') || '—';
+  const performanceMetrics = tradeStats ? [
+    { label: 'Recorded Exits', value: tradeStats.completed_trade_count },
+    { label: 'Wins', value: tradeStats.wins },
+    { label: 'Losses', value: tradeStats.losses },
+    { label: 'Breakeven', value: tradeStats.breakeven },
+    { label: 'Win Rate', value: tradeStats.win_rate === null ? '—' : `${tradeStats.win_rate}%` },
+    { label: 'Net Realised P&L', value: moneyTotals('net_pnl') },
+    { label: 'Charges', value: moneyTotals('charges') },
+  ] : [];
   const ledgerGridTemplate = `${nameColumnWidth}px minmax(68px, .65fr) 86px minmax(76px, .7fr) 72px 72px 72px 68px 68px minmax(92px, .9fr)`;
   // Includes the remaining column minimums, grid gaps, and horizontal padding.
   // The default 180px name column now fits the standard model-page card.
@@ -287,132 +301,23 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, onV
                     style={{ fontSize: '9px', fontWeight: 600, border: `1px solid ${color}30`, padding: '4px 10px', color: '#0f172a', fontFamily: 'JetBrains Mono, monospace', outline: 'none', background: `${color}06`, cursor: 'pointer' }}
                   />
                 )}
-                {statsTab !== 'today' && rangeStats && (
-                  <span style={{ fontSize: '9px', fontWeight: 600, fontFamily: 'monospace', color: 'rgba(15,23,42,0.3)' }}>{rangeStats.from_date} → {rangeStats.to_date}</span>
-                )}
               </div>
             </div>
 
-            {/* TODAY content */}
-            {statsTab === 'today' && (
-              !dailyStats ? (
-                <div className="model-page-data-state">
-                  {statsLoading ? <ActionSpinner label="Loading analytics" compact /> : <span>No data</span>}
-                </div>
-              ) : (
-                <>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', borderBottom: `1px solid ${color}18` }}>
-                    {[
-                      { label: 'Sessions',  value: String(dailyStats.total ?? '—') },
-                      { label: 'Open',      value: String(dailyStats.open  ?? '—'), color: '#f59e0b' },
-                      { label: 'Closed',    value: String(dailyStats.closed ?? '—') },
-                      { label: 'Wins',      value: String(dailyStats.wins  ?? '—'), color: '#10b981' },
-                      { label: 'Losses',    value: String(dailyStats.losses ?? '—'), color: '#ef4444' },
-                      { label: 'Win Rate',  value: dailyStats.win_rate !== null ? `${dailyStats.win_rate}%` : '—', color },
-                    ].map((s, i, arr) => (
-                      <div key={s.label} style={{ padding: '24px 28px', borderRight: i < arr.length - 1 ? `1px solid ${color}18` : 'none' }}>
-                        <div style={{ fontSize: '8px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.2em', color: 'rgba(15,23,42,0.45)', marginBottom: '10px' }}>{s.label}</div>
-                        <div style={{ fontSize: '36px', fontWeight: 950, color: s.color || (s.value === '—' ? 'rgba(15,23,42,0.2)' : '#0f172a'), letterSpacing: '-0.04em', lineHeight: 1, fontFamily: 'monospace' }}>{s.value}</div>
-                      </div>
-                    ))}
+            {tradeStatsError ? (
+              <div className="model-page-data-state" role="alert">Could not load Pinaka trade statistics.</div>
+            ) : !tradeStats ? (
+              <div className="model-page-data-state"><ActionSpinner label="Loading trade statistics" compact /></div>
+            ) : (
+              <dl aria-label="Pinaka actual trade performance" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', margin: 0, borderBottom: `1px solid ${color}18` }}>
+                {performanceMetrics.map(({ label, value }) => (
+                  <div key={label} style={{ padding: '20px 24px' }}>
+                    <dt style={{ fontSize: '9px', fontWeight: 750, color: '#475569', marginBottom: '8px' }}>{label}</dt>
+                    <dd style={{ margin: 0, font: '700 22px/1.25 monospace', color: '#0f172a' }}>{value}</dd>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', borderBottom: `1px solid ${color}18` }}>
-                    <div style={{ padding: '20px 28px', borderRight: `1px solid ${color}18` }}>
-                      <div style={{ fontSize: '8px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.18em', color: 'rgba(15,23,42,0.45)', marginBottom: '8px' }}>Total P&L</div>
-                      <div style={{ fontSize: '28px', fontWeight: 950, fontFamily: 'monospace', letterSpacing: '-0.03em', color: dailyStats.total_pnl === null ? 'rgba(15,23,42,0.2)' : dailyStats.total_pnl >= 0 ? '#10b981' : '#ef4444' }}>
-                        {dailyStats.total_pnl === null ? '—' : dailyStats.total_pnl >= 0 ? `+₹${dailyStats.total_pnl.toFixed(0)}` : `-₹${Math.abs(dailyStats.total_pnl).toFixed(0)}`}
-                      </div>
-                    </div>
-                    <div style={{ padding: '20px 28px', borderRight: `1px solid ${color}18` }}>
-                      <div style={{ fontSize: '8px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.18em', color: 'rgba(15,23,42,0.45)', marginBottom: '8px' }}>Best Trade</div>
-                      <div style={{ fontSize: '20px', fontWeight: 900, fontFamily: 'monospace', color: '#10b981' }}>{dailyStats.best_trade ? `+₹${Number(dailyStats.best_trade.pnl).toFixed(0)}` : '—'}</div>
-                      {dailyStats.best_trade?.name && <div style={{ fontSize: '10px', color: 'rgba(15,23,42,0.4)', marginTop: '3px' }}>{dailyStats.best_trade.name}</div>}
-                    </div>
-                    <div style={{ padding: '20px 28px' }}>
-                      <div style={{ fontSize: '8px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.18em', color: '#f59e0b', marginBottom: '8px' }}>Open Positions</div>
-                      {dailyStats.open_trades?.length > 0 ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                          {dailyStats.open_trades.map((t: any) => (
-                            <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <div style={{ width: '4px', height: '4px', borderRadius: '50%', background: '#f59e0b', flexShrink: 0 }} />
-                              <span style={{ fontSize: '11px', fontWeight: 700, color: '#0f172a' }}>{t.asset || '—'}</span>
-                              {t.weapon && <span style={{ fontSize: '9px', fontWeight: 800, color, textTransform: 'uppercase' }}>{t.weapon}</span>}
-                              {t.direction && <span style={{ fontSize: '9px', color: 'rgba(15,23,42,0.4)', textTransform: 'uppercase' }}>{t.direction}</span>}
-                            </div>
-                          ))}
-                        </div>
-                      ) : <span style={{ fontSize: '10px', color: 'rgba(15,23,42,0.3)', fontStyle: 'italic' }}>None</span>}
-                    </div>
-                  </div>
-                </>
-              )
+                ))}
+              </dl>
             )}
-
-            {/* RANGE content */}
-            {statsTab !== 'today' && (
-              !rangeStats ? (
-                <div className="model-page-data-state">
-                  {statsLoading ? <ActionSpinner label="Loading analytics" compact /> : <span>No data</span>}
-                </div>
-              ) : (
-                <>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', borderBottom: `1px solid ${color}18` }}>
-                    {[
-                      { label: 'Total',         value: String(rangeStats.total ?? '—') },
-                      { label: 'Win Rate',       value: rangeStats.win_rate !== null ? `${rangeStats.win_rate}%` : '—', color },
-                      { label: 'Total P&L',      value: rangeStats.total_pnl !== null ? (rangeStats.total_pnl >= 0 ? `+₹${Number(rangeStats.total_pnl).toFixed(0)}` : `-₹${Math.abs(rangeStats.total_pnl).toFixed(0)}`) : '—', color: rangeStats.total_pnl !== null ? (rangeStats.total_pnl >= 0 ? '#10b981' : '#ef4444') : undefined },
-                      { label: 'Profit Factor',  value: rangeStats.profit_factor !== null ? String(rangeStats.profit_factor) : '—', color: (rangeStats.profit_factor ?? 0) >= 1 ? '#10b981' : '#ef4444' },
-                      { label: 'Streak',         value: rangeStats.streak === 0 ? '—' : rangeStats.streak > 0 ? `${rangeStats.streak}W` : `${Math.abs(rangeStats.streak)}L`, color: rangeStats.streak > 0 ? '#10b981' : rangeStats.streak < 0 ? '#ef4444' : '#94a3b8' },
-                    ].map((s, i, arr) => (
-                      <div key={s.label} style={{ padding: '24px 28px', borderRight: i < arr.length - 1 ? `1px solid ${color}18` : 'none' }}>
-                        <div style={{ fontSize: '8px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.2em', color: 'rgba(15,23,42,0.45)', marginBottom: '10px' }}>{s.label}</div>
-                        <div style={{ fontSize: '36px', fontWeight: 950, color: s.color || (s.value === '—' ? 'rgba(15,23,42,0.2)' : '#0f172a'), letterSpacing: '-0.04em', lineHeight: 1, fontFamily: 'monospace' }}>{s.value}</div>
-                      </div>
-                    ))}
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', borderBottom: `1px solid ${color}18` }}>
-                    {[
-                      { label: 'Avg Win',    value: rangeStats.avg_win    !== null ? `₹${Number(rangeStats.avg_win).toFixed(0)}`    : '—', color: '#10b981' },
-                      { label: 'Avg Loss',   value: rangeStats.avg_loss   !== null ? `₹${Number(rangeStats.avg_loss).toFixed(0)}`   : '—', color: '#ef4444' },
-                      { label: 'Expectancy', value: rangeStats.expectancy !== null ? `₹${Number(rangeStats.expectancy).toFixed(0)}` : '—', color: (rangeStats.expectancy ?? 0) >= 0 ? '#10b981' : '#ef4444' },
-                      { label: 'Open Now',   value: String(rangeStats.open ?? '—'), color: '#f59e0b' },
-                    ].map((s, i, arr) => (
-                      <div key={s.label} style={{ padding: '20px 28px', borderRight: i < arr.length - 1 ? `1px solid ${color}18` : 'none' }}>
-                        <div style={{ fontSize: '8px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.18em', color: 'rgba(15,23,42,0.45)', marginBottom: '8px' }}>{s.label}</div>
-                        <div style={{ fontSize: '28px', fontWeight: 950, fontFamily: 'monospace', letterSpacing: '-0.03em', color: s.color || (s.value === '—' ? 'rgba(15,23,42,0.2)' : '#0f172a') }}>{s.value}</div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )
-            )}
-
-            {/* Session command summary */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr', borderBottom: `1px solid ${color}20` }}>
-              <div style={{ padding: '24px 28px', borderRight: `1px solid ${color}20` }}>
-                <div style={{ fontSize: '8px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.25em', color, marginBottom: '16px' }}>Command Distribution</div>
-                {commandEntries.length === 0 ? (
-                  <span style={{ fontSize: '11px', color: 'rgba(15,23,42,0.3)', fontStyle: 'italic' }}>No data yet</span>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    {commandEntries.map(([cmd, total]) => {
-                      const pct = modelTradeLogs.length > 0 ? Math.round((total / modelTradeLogs.length) * 100) : 0;
-                      return (
-                        <div key={cmd} style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                          <span style={{ fontSize: '10px', fontWeight: 900, letterSpacing: '0.12em', color: '#0f172a', minWidth: '110px', textTransform: 'uppercase' }}>{cmd}</span>
-                          <div style={{ flex: 1, height: '4px', background: `${color}20`, borderRadius: '2px', overflow: 'hidden' }}>
-                            <div style={{ width: `${pct}%`, height: '100%', background: color, borderRadius: '2px', transition: 'width 600ms ease' }} />
-                          </div>
-                          <span style={{ fontSize: '11px', fontWeight: 700, fontFamily: 'monospace', color: '#0f172a', minWidth: '72px', textAlign: 'right' }}>{total} <span style={{ fontSize: '9px', color: 'rgba(15,23,42,0.4)', fontWeight: 600 }}>sessions</span></span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-
-            </div>
 
           </div>
 
@@ -469,7 +374,7 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, onV
                     { key: 'created_by', label: 'Operator' },
                     { key: 'date', label: 'Updated' },
                     { key: 'asset', label: 'Asset' },
-                    { key: 'saved', label: 'Saved Data' },
+                    { key: 'saved', label: 'Objects' },
                     { key: 'strategies', label: 'Strategies' },
                     { key: 'events', label: 'Live Events' },
                     { key: 'drafts', label: 'Drafts' },
@@ -533,7 +438,7 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, onV
                         <span style={{ fontSize: '10px', fontWeight: 700, fontFamily: 'monospace', color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={getLogOperator(log) || '—'}>{getLogOperator(log) || '—'}</span>
                         <span style={{ fontSize: '11px', fontWeight: 600, color: '#334155', fontFamily: 'monospace' }}>{fmtDate(summary.updated_at || log.timestamp)}</span>
                         <span style={{ fontSize: '11px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={getLogAsset(log) || '—'}>{getLogAsset(log) || '—'}</span>
-                        <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', color }}>{summary.saved_record_count}</span>
+                        <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', color }}>{log.session_summary?.market_object_count ?? '—'}</span>
                         <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', color: '#475569' }}>{summary.strategy_count}</span>
                         <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', color: '#475569' }}>{summary.live_event_count}</span>
                         <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', color: '#475569' }}>{summary.draft_trade_count}</span>
@@ -575,7 +480,10 @@ export default function ModelPage({ model, onBack, fetchLogs, resumeSession, onV
                             { label: 'Operator', value: getLogOperator(log) || '—' },
                             { label: 'Schema', value: summary.schema_version },
                             { label: 'State Revision', value: String(summary.state_revision) },
-                            { label: 'Saved Data Records', value: String(summary.saved_record_count) },
+                            { label: 'Market Objects', value: log.session_summary?.market_object_count ?? '—' },
+                            { label: 'Relationships', value: log.session_summary?.relationship_count ?? '—' },
+                            { label: 'Setups', value: log.session_summary?.setup_count ?? '—' },
+                            { label: 'Position Cards', value: log.session_summary?.position_count ?? '—' },
                             { label: 'Selected Strategies', value: String(summary.strategy_count) },
                             { label: 'Live Events', value: String(summary.live_event_count) },
                             { label: 'Maya Events', value: String(summary.maya_event_count) },

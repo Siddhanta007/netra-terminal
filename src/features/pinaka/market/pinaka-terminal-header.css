@@ -1,8 +1,25 @@
 .pk-terminal-header { display:grid;align-items:stretch;gap:0;flex:0 0 auto;min-height:44px;padding:0;background:#08090a;border-bottom:1px solid #292a2c;position:relative;z-index:90;color:#fff;font:500 11px/1.4 var(--terminal-font-ui,Inter,system-ui,sans-serif); }
 .pk-header-canvas,.pk-header-maya { display:flex;align-items:center;gap:8px;min-width:0;padding:6px 12px;box-sizing:border-box; }
 .pk-header-divider { background:#34383e; }
-.pk-header-maya { justify-content:flex-end; }
-.pk-header-maya .pk-header-brand { color:#b9acc8; }
+.pk-header-maya {
+  justify-content: space-between;
+  background: #0b0b0b;
+  box-shadow: inset 0 -1px #ffffff10;
+}
+.pk-header-maya-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #ccc;
+  font-size: 12px;
+  font-weight: 650;
+}
+.pk-header-maya-title span {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  color: #a3a3a3;
+}
 .pk-header-brand { flex-shrink:0;padding-right:12px;font-size:12px;letter-spacing:.12em;line-height:30px;color:#fff; }
 .pk-header-tools { flex:1 1 auto;min-width:0;background:transparent; }
 .pk-header-tools.pm-canvas-workspace { display:flex;justify-content:flex-end; }

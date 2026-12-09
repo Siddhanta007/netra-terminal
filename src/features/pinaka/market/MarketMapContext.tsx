@@ -5,7 +5,7 @@ import { API_BASE } from '@/utils/constants';
 import { emptyMap, MARKET_MEMORY_EVENT, type MarketGraph, type MarketObject, type Ontology, type LibraryStrategy } from './types';
 import './market-workspace.css';
 
-type Result = { graph: MarketGraph; objectId?: string; evaluation?: Record<string,{result:string}> };
+type Result = { graph: MarketGraph; objectId?: string; path?: {objects: MarketObject[]} | null; evaluation?: Record<string,{result:string}> };
 type MarketContextValue = { graph: MarketGraph; saved: MarketGraph; ontology: Ontology | null; dirty: boolean; busy: boolean; saving: boolean; strategies: LibraryStrategy[]; selectedId: string | null; select: (id: string | null) => void; operate: (operation: Record<string, unknown>) => Promise<Result | null>; save: () => Promise<void>; reset: () => void; edit: (object: MarketObject) => void; undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean };
 const Context = createContext<MarketContextValue | null>(null);
 export function useMarketMap() { const value = useContext(Context); if (!value) throw new Error('Market Map provider is missing'); return value; }

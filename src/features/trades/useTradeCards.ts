@@ -83,7 +83,7 @@ export function useTradeCards({initialCard=true, retainedIds=[]}: {initialCard?:
     try {
       const next = { ...selected, ...updates };
       financial = await saveTerminalPosition(next, activeSessionId ? String(activeSessionId) : null,
-        [assetPrefix, next.assetSuffix].filter(Boolean).join(' '), getAuthHeaders);
+        [next.underlyingAsset || assetPrefix, next.assetSuffix].filter(Boolean).join(' '), getAuthHeaders);
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Position save failed', 'error');
       return false;
@@ -101,9 +101,9 @@ export function useTradeCards({initialCard=true, retainedIds=[]}: {initialCard?:
   };
 
 
-  const addCard=()=>{
+  const addCard=(defaults: Partial<TradeCard>={})=>{
     const sequence=cardsRef.current.reduce((highest,card)=>Math.max(highest,Number(card.sequence)||0),-1)+1;
-    const next=mkCard(sequence);
+    const next={...mkCard(sequence),...defaults};
     cardsRef.current=[...cardsRef.current,next];setCards(cardsRef.current);
     return next;
   };

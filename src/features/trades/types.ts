@@ -23,6 +23,11 @@ export interface TradeCard {
   executionMode?: 'LIVE' | 'BACKTEST' | 'PAPER';
   strategy?: { strategy_id: string; version: string; name?: string };
   setupId?: string;
+  setupPlanSnapshot?: {
+    values: Partial<Pick<TradeCard, 'underlyingAsset' | 'setupSpotPrice' | 'instrumentKind' | 'assetSuffix' | 'side' | 'entry' | 'sl' | 't1'>>;
+    rules: string;
+    targetSourceId?: string;
+  };
   entryExecutionId?: string;
   exitExecutionId?: string;
   exitCost?: string;
@@ -32,6 +37,7 @@ export interface TradeCard {
   weaponNote: string;    // custom entry strategy when weapon = MANUAL
   weaponPrediction: WeaponPrediction | null;  // Maya's suggestion FOR THIS trade (per-card, not shared)
   underlyingAsset?: string;
+  setupSpotPrice?: string;
   underlyingEntry?: string;
   underlyingExit?: string;
   assetSuffix: string;

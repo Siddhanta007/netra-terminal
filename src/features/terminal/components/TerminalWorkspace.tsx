@@ -151,6 +151,16 @@ export default function TerminalWorkspace({ children, analysis, aiTools, tradeDo
           <button type="button" className="pk-header-icon" aria-label="Clear Maya canvas" title="Clear Maya chat history" disabled={!canClear||busy} aria-busy={clearing} onClick={clear}>
             {clearing?<ActionSpinner micro showLabel={false} label="Clearing Maya"/>:<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>}
           </button>,mayaControlsHost):undefined}
+        emptyState={compose => (
+          <section className="pinaka-maya-welcome">
+            <span className="pinaka-maya-welcome-mark" aria-hidden="true">✦</span>
+            <h2>What are you seeing in the market?</h2>
+            <p>Ask Maya to examine the evidence in your market map.</p>
+            <button type="button" onClick={() => compose('Review the saved market map. What supports the current thesis, and what would challenge it?')}>
+              Review the market map <span aria-hidden="true">↗</span>
+            </button>
+          </section>
+        )}
         activeAgent={activeAgent}
         attachments={ctx.uploadedVisionFiles} visualContext={ctx.imageDescription}
         onAddAttachments={files => {

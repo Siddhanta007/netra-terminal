@@ -697,10 +697,11 @@ body:has(.terminal-workspace) .maya-chat-sidebar { display: none !important; }
 .is-compact .terminal-ai-model>.terminal-ai-model-name { position:absolute;left:8px;right:26px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none;color:#d8d9df;font:450 11px/1.4 var(--terminal-font-ui,Inter,sans-serif);letter-spacing:0;text-transform:none; }
 .is-compact .terminal-ai-model select { color:transparent!important; }
 .is-compact .terminal-ai-model select option { color:#ececf0;background:#14171d; }
-.is-compact .terminal-ai-model select { height: 32px; padding-left: 8px; border: 0; border-radius: 5px; background-color: transparent; color: #e5e5e8; font-size: 11px; }
-.is-compact .terminal-ai-model select:hover { background-color: #202329; }
-.is-compact .terminal-ai-controls-row > .terminal-ai-parameter-toggle { width: 32px; height: 32px; flex-basis: 32px; border: 0; border-radius: 6px; color: #d7d8dc; background: transparent; }
-.is-compact .terminal-ai-controls-row > .terminal-ai-parameter-toggle:hover { background: #26282f; color: #fff; }
+.is-compact .terminal-ai-model select { height: 32px; padding-left: 8px; border: 1px solid #454950; border-radius: 7px; background-color: #15181d; color: #e5e5e8; font-size: 11px; }
+.is-compact .terminal-ai-model select:hover { border-color: #676d77; background-color: #202329; }
+.is-compact .terminal-ai-model select:focus-visible { border-color: #aeb7c4; }
+.is-compact .terminal-ai-controls-row > .terminal-ai-parameter-toggle { width: 32px; height: 32px; flex-basis: 32px; border: 1px solid #454950; border-radius: 7px; color: #d7d8dc; background: #15181d; }
+.is-compact .terminal-ai-controls-row > .terminal-ai-parameter-toggle:hover { border-color: #676d77; background: #26282f; color: #fff; }
 .is-compact .terminal-ai-parameters { position: absolute; z-index: 45; bottom: calc(100% + 14px); left: 0; width: min(300px, 65vw); padding: 16px; border: 1px solid #41434c; border-radius: 8px; background: #17191e; box-shadow: 0 12px 32px #0007; }
 .terminal-agent-stack-trigger { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 9px; border: 1px solid #3f414b; border-radius: 6px; background: transparent; color: #f2f2f4; font-size: 11px; cursor: pointer; white-space: nowrap; transition: background 130ms, transform 90ms; }
 .terminal-agent-stack-trigger:hover:enabled,.terminal-agent-stack-trigger[aria-expanded="true"] { background: #2b2732; border-color: #9585a2; }
@@ -1336,3 +1337,79 @@ body:has(.terminal-workspace) .platform-tools>summary:hover { color:#f1f2f4; }
 .trade-card-actions .trade-footer-button:active:enabled { transform:scale(.97); }
 .trade-card-actions .trade-footer-button:focus-visible { outline:1px solid currentColor!important;outline-offset:3px; }
 @media(prefers-reduced-motion:reduce) { .trade-card-actions .trade-footer-button { transition:none!important; }.trade-card-actions .trade-footer-button:active { transform:none; } }
+
+#pinaka-maya-panel,
+#pinaka-maya-panel :is(.terminal-ai-panel, .terminal-ai-feed, .terminal-ai-canvas-sticky, .terminal-ai-composer) {
+  background: #0b0b0b;
+}
+#pinaka-maya-panel .terminal-ai-command-deck {
+  background: #141414;
+  border-color: #363636;
+}
+#pinaka-maya-panel .terminal-ai-command-deck:focus-within {
+  border-color: #777;
+}
+#pinaka-maya-panel .is-compact :is(.terminal-ai-model select, .terminal-ai-parameter-toggle, .terminal-ai-parameters) {
+  background-color: #191919;
+  border-color: #454545;
+}
+#pinaka-maya-panel .is-compact :is(.terminal-ai-model select, .terminal-ai-parameter-toggle):is(:hover, :focus-visible) {
+  background-color: #242424;
+  border-color: #777;
+}
+#pinaka-maya-panel .terminal-ai-feed:has(.pinaka-maya-welcome) {
+  display: grid;
+  align-content: safe center;
+  justify-items: center;
+}
+#pinaka-maya-panel .terminal-ai-feed:has(.pinaka-maya-welcome) .terminal-ai-canvas-sticky {
+  justify-self: stretch;
+}
+.pinaka-maya-welcome {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  max-width: 320px;
+  padding: 32px 8px;
+  text-align: center;
+}
+.pinaka-maya-welcome-mark {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 5px;
+  border-block-end: 1px solid #454545;
+  color: #a3a3a3;
+  font-size: 24px;
+}
+.pinaka-maya-welcome h2 {
+  margin: 0;
+  color: #dbdbdb;
+  font-size: clamp(18px, 2vw, 25px);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -.035em;
+}
+.pinaka-maya-welcome p {
+  margin: 0;
+  color: #a4a4a4;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.pinaka-maya-welcome button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 1px solid #454545;
+  border-radius: 3px;
+  background: #141414;
+  color: #ccc;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.pinaka-maya-welcome button:hover { border-color: #a0a0a0; background: #1b1b1b; }
+.pinaka-maya-welcome button:focus-visible { outline: 2px solid #a0a0a0; outline-offset: 3px; }
