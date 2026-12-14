@@ -28,9 +28,9 @@ export default function PinakaTerminalHeader(props: Props) {
     <span>{label}</span>
     {props.renaming===kind?<input autoFocus aria-label={kind==='asset'?'Edit asset name':'Edit trade identity'} value={props.renameValue} onChange={event=>props.onRenameValue(event.target.value)} onBlur={props.onCommitRename} onKeyDown={event=>{if(event.key==='Enter')props.onCommitRename();if(event.key==='Escape')props.onCancelRename();}}/>:<button type="button" disabled={!props.editable} aria-label={kind==='asset'?'Edit asset name':'Edit trade identity'} title={`${kind==='asset'?'Edit asset':'Edit identity'}: ${value}`} onClick={()=>props.onRename(kind)}><strong>{value}</strong><HeaderIcon><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m13 6 5 5"/></HeaderIcon></button>}
   </div>;
-  return <div className={`pk-terminal-header${props.mayaVisible?'':' is-maya-hidden'}`} style={{gridTemplateColumns:props.mayaVisible?`${props.canvasWidth}% 1px minmax(0, 1fr)`:'minmax(0, 1fr) 0px 0px'}} aria-label="PINAKA terminal controls">
-    <div className="pk-header-canvas" aria-label="PINAKA canvas controls">
-    <strong className="pk-header-brand">PINAKA</strong>
+  return <div className={`pk-terminal-header${props.mayaVisible?'':' is-maya-hidden'}`} style={{gridTemplateColumns:props.mayaVisible?`${props.canvasWidth}% 1px minmax(0, 1fr)`:'minmax(0, 1fr) 0px 0px'}} role="group" aria-label="Netra Terminal controls">
+    <div className="pk-header-canvas">
+    <strong className="pk-header-brand" title="Netra Terminal">Terminal</strong>
     <div className="pk-header-identities">{field('asset','Asset',props.asset)}{field('trade','Identity',props.identity)}</div>
     <div ref={props.toolbarRef} className="pk-header-tools pinaka-market-workspace pm-canvas-workspace"/>
     <div className="pk-header-utilities">

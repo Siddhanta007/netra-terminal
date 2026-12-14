@@ -1,5 +1,4 @@
 import { useMarketMap } from '@/features/pinaka/market/MarketMapContext';
-import MayaSetupPicker from './MayaSetupPicker';
 import { SectionNavigationContext } from '@/components/UI/SectionActionButton';
 import { Children, cloneElement, isValidElement, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -30,11 +29,14 @@ interface Props {
 
 export default function TerminalWorkspace({ children, analysis, aiTools, tradeDock, mayaControlsHost, canvasOnly=false, canvasWidth, mayaVisible=true, onCanvasWidthChange, contextReady, regimeReady, environmentReady, alphaReady }: Props) {
   const ctx = useNetra();
-  const { saved, mayaSetupId, attachMayaSetup } = useMarketMap();
+  const { graph, saved, dirty, mayaFocus, setMayaFocus } = useMarketMap();
   const { getAuthHeaders } = useNetraUtils();
   const [error, setError] = useState('');
   const [mobilePane, setMobilePane] = useState('operator');
   useEffect(()=>setMobilePane(mayaVisible?'ai':'operator'),[mayaVisible]);
+  useEffect(() => {
+    if (mayaFocus?.kind === 'setup') setMobilePane('ai');
+  }, [mayaFocus]);
   const [localSplit, setLocalSplit] = useState(70);
   const split = canvasWidth ?? localSplit;
   const resizePanels = (width: number) => {
@@ -111,7 +113,16 @@ export default function TerminalWorkspace({ children, analysis, aiTools, tradeDo
   const composerActionRail = (_draft: string, _clear: () => void, invoke?: (agentId: string, instruction: string, label: string) => void, composerBusy?: boolean) =>
     <TerminalAgentStack agents={directAgents} disabled={busy || !!composerBusy} error={error} onRetry={() => setAgentRetry(value => value + 1)}
       onInvoke={agent => invoke?.(agent?.id || '', agent?.default_instruction || (agent ? `Use your ${agent.name} expertise to assess the saved market evidence.` : 'Review the saved market map and identify what deserves attention.'), agent?.name || 'PINAKA')} />;
-  const header = null;
+  const focusIds = mayaFocus?.kind === 'setup' ? [mayaFocus.id] : mayaFocus?.ids ?? [];
+  const focusPending = focusIds.some(id => !saved.objects.some(object => object.id === id));
+  const focusNames = focusIds.map(id => graph.objects.find(object => object.id === id)?.name || id);
+  const header = mayaVisible && mayaFocus && <div className="pinaka-maya-selection">
+    <span role="status" title={focusNames.join(', ')}>
+      {mayaFocus.kind === 'setup' ? `Setup path · ${focusNames[0]}` : `${focusIds.length} canvas ${focusIds.length === 1 ? 'card' : 'cards'} selected`}
+    </span>
+    {focusPending ? <small>Save Market to send</small> : dirty && <small>Using saved revision {saved.revision}</small>}
+    <button type="button" aria-label="Clear Maya selection" onClick={() => setMayaFocus(null)}>×</button>
+  </div>;
   const mergedTradeDock = isValidElement<{ leadingControls?: ReactNode; statusContent?: ReactNode }>(tradeDock)
     ? cloneElement(tradeDock, {
       statusContent: <><span>Saved with this trade</span><span>Enter to send · Shift + Enter for a new line</span></>,
@@ -164,9 +175,9 @@ export default function TerminalWorkspace({ children, analysis, aiTools, tradeDo
             </button>
           </section>
         )}
-        setupFocus={mayaSetupId ? { setup_id: mayaSetupId, market_revision: saved.revision } : undefined}
-        composerContext={busy => <MayaSetupPicker objects={saved.objects} asset={saved.market.asset}
-          selectedId={mayaSetupId} onSelect={attachMayaSetup} disabled={busy} />}
+        cardFocus={mayaFocus?.kind === 'cards' ? { object_ids: mayaFocus.ids, market_revision: saved.revision } : undefined}
+        setupFocus={mayaFocus?.kind === 'setup' ? { setup_id: mayaFocus.id, market_revision: saved.revision } : undefined}
+        focusPending={focusPending}
         activeAgent={activeAgent}
         attachments={ctx.uploadedVisionFiles} visualContext={ctx.imageDescription}
         onAddAttachments={files => {

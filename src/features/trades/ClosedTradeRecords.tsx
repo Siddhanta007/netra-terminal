@@ -92,18 +92,19 @@ export default function ClosedTradeRecords({ sourceSessionId, portfolioId, posit
     finally { pending.current = false; if (scope.current === requestScope) setCommitting(null); }
   };
   if (!positionId && !sourceSessionId && !portfolioId) return null;
-  return <section className="closed-trade-records" aria-label="Closed trades">
-    <header><strong>Closed trades <small>{rows.length}</small></strong><button type="button" onClick={() => setRefresh(value => value + 1)} aria-label="Refresh closed trades" disabled={loading}>↻</button></header>
+  const sectionTitle = positionId ? 'Position History' : 'Closed trades';
+  return <section className="closed-trade-records" aria-label={sectionTitle}>
+    <header><strong>{sectionTitle} <small>{rows.length}</small></strong><button type="button" onClick={() => setRefresh(value => value + 1)} aria-label={`Refresh ${sectionTitle.toLowerCase()}`} disabled={loading}>↻</button></header>
     {loading && <p><ActionSpinner compact label="Loading closed trades" /></p>}
     {error && <p role="alert">{error}</p>}
     {!loading && !error && !rows.length && <p>Closed trades and their saved evidence will appear here.</p>}
     {rows.map(row => <article key={row.id}>
       <header><button type="button" className="closed-record-open" aria-expanded={expanded === row.id} onClick={() => void open(row)}>
-        <strong>{row.label} · {row.instrument.symbol}</strong>
+        <strong>{positionId ? 'Position' : row.label} · {row.instrument.symbol}</strong>
         <span>{row.direction} · {new Date(row.closed_at).toLocaleString()} · {row.strategy?.name || row.strategy?.strategy_id || 'No strategy linked'}</span>
         <small>{row.setup_id ? `Setup ${row.setup_id} · ` : ''}{row.completed_trade_ids.length} exit record{row.completed_trade_ids.length === 1 ? '' : 's'} · {row.instrument.currency} {row.state.realised_net_pnl}</small>
       </button><button type="button" className="closed-record-commit" disabled={readOnly || !!committing || row.commit.status === 'COMMITTED'} onClick={() => void commit(row)}>
-        {committing === row.id ? <ActionSpinner compact label="Committing" /> : row.commit.status === 'COMMITTED' ? 'Committed' : 'Commit Trade'}
+        {committing === row.id ? <ActionSpinner compact label="Committing" /> : row.commit.status === 'COMMITTED' ? 'Committed' : positionId ? 'Commit to Historian' : 'Commit Trade'}
       </button></header>
       {expanded === row.id && <div className="closed-record-detail">{loadingRecord === row.id ? <ActionSpinner compact label="Loading evidence" /> : records[row.id] && <>
         <SavedEvidence name="Executions and trade plan" value={records[row.id].position} />

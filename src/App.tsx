@@ -1,4 +1,4 @@
-// App — top-level router + the Pinaka terminal shell. Lays out the phase cards
+// App — top-level router + the Netra Terminal shell. Lays out the phase cards
 // (P1–P9), the Maya chat sidebar, the trade logger, modals, and the marketing routes.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
@@ -774,7 +774,7 @@ function NetraTerminal() {
                   onOpenHistory={() => navigate('/tools/ledger')}
                 />
               ) : prepStep === 3 ? (
-                /* NEW PINAKA SESSION */
+                /* NEW TERMINAL SESSION */
                 <div className="mini-popup-backdrop" role="presentation">
                   <form className="mini-popup is-info is-workflow" role="dialog" aria-modal="true" aria-labelledby="initialize-mission-title" onSubmit={event => { event.preventDefault(); initializeMission(); }}>
                     <div className="mini-popup-accent" aria-hidden="true" />
@@ -783,8 +783,8 @@ function NetraTerminal() {
                       {/* Header */}
                       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '32px' }}>
                         <div>
-                          <div style={{ fontSize: '8px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.3em', color: '#4169E1', marginBottom: '6px' }}>Pinaka</div>
-                          <h2 id="initialize-mission-title" style={{ fontSize: '22px', fontWeight: 950, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '-0.02em', margin: 0 }}>New Terminal Session</h2>
+                          <div style={{ fontSize: '8px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.3em', color: '#4169E1', marginBottom: '6px' }}>Netra Terminal</div>
+                          <h2 id="initialize-mission-title" style={{ fontSize: '22px', fontWeight: 950, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '-0.02em', margin: 0 }}>New Session</h2>
                         </div>
                         <button type="button" onClick={closePrepPopup} aria-label="Close session setup" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(15,23,42,0.4)', fontSize: '18px', padding: '0', lineHeight: 1, fontFamily: 'inherit' }}>✕</button>
                       </div>

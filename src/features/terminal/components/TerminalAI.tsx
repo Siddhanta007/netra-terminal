@@ -32,6 +32,7 @@ type Event = {
   reasoning_steps?: unknown;
   evidence?: unknown;
   setup_focus?: { name: string; setup_id: string; market_revision: number };
+  card_focus?: { object_ids: string[]; names: string[]; market_revision: number };
   created_at: string;
 };
 
@@ -93,11 +94,12 @@ interface Props {
   canvasHeader?: (state: { clear: () => void; clearing: boolean; canClear: boolean }) => ReactNode;
   emptyState?: (compose: (message: string) => void) => ReactNode;
   integratedComposer?: boolean;
+  cardFocus?: { object_ids: string[]; market_revision: number };
   setupFocus?: { setup_id: string; market_revision: number };
-  composerContext?: (busy: boolean) => ReactNode;
+  focusPending?: boolean;
 }
 
-export default function TerminalAI({ sessionId, header, summaryBar, controls, actionRail, attachments, visualContext, onAddAttachments, onRemoveAttachment, activeAgent, workspace = 'pinaka', holdingId, packageId, packageVersion, activityEvents = [], canvasContent, canvasRevision, canvasHeader, emptyState, integratedComposer = false, setupFocus, composerContext }: Props) {
+export default function TerminalAI({ sessionId, header, summaryBar, controls, actionRail, attachments, visualContext, onAddAttachments, onRemoveAttachment, activeAgent, workspace = 'pinaka', holdingId, packageId, packageVersion, activityEvents = [], canvasContent, canvasRevision, canvasHeader, emptyState, integratedComposer = false, cardFocus, setupFocus, focusPending = false }: Props) {
   const { getAuthHeaders, getActiveModel } = useNetraUtils();
   const modelConfig = useSelector((state: RootState) => state.model.modelConfig);
   const [events, setEvents] = useState<Event[]>([]);
@@ -116,6 +118,9 @@ export default function TerminalAI({ sessionId, header, summaryBar, controls, ac
   const feed = useRef<HTMLDivElement>(null);
   const attachmentInput = useRef<HTMLInputElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (setupFocus?.setup_id) composerInput.current?.focus();
+  }, [setupFocus?.setup_id]);
   const mounted = useRef(true);
   const sending = useRef(false);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -218,7 +223,7 @@ export default function TerminalAI({ sessionId, header, summaryBar, controls, ac
   }, [pendingTurn?.startedAt, activeAgent]);
   const send = async (agentId?: string, instruction?: string, agentLabel?: string) => {
     const message = draft.trim() || instruction?.trim() || '';
-    if (!message || sending.current || loading || clearing || activeAgent) return;
+    if (!message || sending.current || loading || clearing || activeAgent || focusPending) return;
     sending.current = true;
     setBusy(true); setError('');
     const pending = { id: `pending-${Date.now()}`, text: message, startedAt: Date.now(), agentLabel: agentLabel || (integratedComposer ? 'PINAKA' : undefined) };
@@ -228,7 +233,8 @@ export default function TerminalAI({ sessionId, header, summaryBar, controls, ac
     try {
       const attachmentContext = await buildAttachmentContext(attachments, visualContext);
       await queue.current;
-      await request('/messages', { message, agent_id: agentId || undefined, attachment_context: attachmentContext, ...(setupFocus ? { setup_focus: setupFocus } : {}), provider, llm_config: { ...modelConfig, model_id }, ...(workspace === 'portfolio' ? { holding_id: holdingId || null } : workspace === 'trishul' ? { package_id: packageId || null, package_version: packageVersion || null } : {}) });
+      const focus = setupFocus ? { setup_focus: setupFocus } : cardFocus ? { card_focus: cardFocus } : {};
+      await request('/messages', { message, agent_id: agentId || undefined, attachment_context: attachmentContext, ...focus, provider, llm_config: { ...modelConfig, model_id }, ...(workspace === 'portfolio' ? { holding_id: holdingId || null } : workspace === 'trishul' ? { package_id: packageId || null, package_version: packageVersion || null } : {}) });
     } catch (err) {
       if (mounted.current) {
         setError((err as Error).message);
@@ -302,6 +308,7 @@ export default function TerminalAI({ sessionId, header, summaryBar, controls, ac
           <header>
             <span className="terminal-ai-entry-identity">
               <strong>{event.kind === 'activity' || event.kind === 'workflow' ? event.name : event.role === 'user' ? 'You' : 'Maya'}</strong>
+              {event.card_focus && <small title={`${event.card_focus.names.join(', ')} · Revision ${event.card_focus.market_revision}`}>{event.card_focus.names.length} canvas {event.card_focus.names.length === 1 ? 'card' : 'cards'}</small>}
               {event.setup_focus && <small title={`${event.setup_focus.setup_id} · Revision ${event.setup_focus.market_revision}`}>Setup · {event.setup_focus.name}</small>}
               {event.kind === 'workflow' && <small>{event.output?.result_type === 'portfolio_notebook' ? 'Strategy run' : 'Specialist'}</small>}
             </span>
@@ -332,7 +339,6 @@ export default function TerminalAI({ sessionId, header, summaryBar, controls, ac
       {!integratedComposer && (typeof controls === 'function' ? controls(busy || loading || clearing) : controls)}
       <div className="terminal-ai-command-deck">
         <form onSubmit={event => { event.preventDefault(); void send(); }}>
-          {composerContext?.(busy)}
           {attachments.length > 0 && <div className="terminal-ai-attachments" aria-label="Attached files">
             {attachments.map((file, index) => <span key={`${file.name}-${file.lastModified}-${index}`} title={file.name}>
               <i aria-hidden="true">{isImageAttachment(file) ? 'IMG' : 'FILE'}</i><b>{file.name}</b>
@@ -344,13 +350,13 @@ export default function TerminalAI({ sessionId, header, summaryBar, controls, ac
           </div>
           <div className="terminal-ai-composer-toolbar">
             {integratedComposer && <div className="terminal-ai-bottom-controls">{typeof controls === 'function' ? controls(busy || loading || clearing) : controls}</div>}
-            {actionRail(draft, () => setDraft(''), (agentId, instruction, label) => { void send(agentId, instruction, label); }, busy || loading || clearing)}
+            {actionRail(draft, () => setDraft(''), (agentId, instruction, label) => { void send(agentId, instruction, label); }, busy || loading || clearing || focusPending)}
             <div className="terminal-ai-send-tools">
               <input ref={attachmentInput} type="file" multiple hidden onChange={event => { const files = Array.from(event.target.files || []); if (files.length) onAddAttachments(files); event.target.value = ''; }} />
               <button type="button" className="terminal-ai-attach-button" disabled={busy} onClick={() => attachmentInput.current?.click()} aria-label="Attach images or files" title="Attach images or files">
                 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="m21.4 11.6-8.9 8.9a6 6 0 0 1-8.5-8.5l9.6-9.6a4 4 0 1 1 5.7 5.7l-9.6 9.6a2 2 0 0 1-2.8-2.8l8.9-8.9" /></svg>
               </button>
-              <button type="submit" disabled={busy || loading || clearing || !!activeAgent || !draft.trim()} aria-label={integratedComposer ? 'Send to PINAKA orchestrator' : 'Send to Maya'}>↑</button>
+              <button type="submit" disabled={busy || loading || clearing || !!activeAgent || focusPending || !draft.trim()} aria-label={integratedComposer ? 'Send to PINAKA orchestrator' : 'Send to Maya'}>↑</button>
             </div>
           </div>
         </form>

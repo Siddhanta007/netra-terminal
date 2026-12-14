@@ -1,4 +1,6 @@
-import StrategyVariantDetails from './StrategyVariantDetails';
+import { canvasEndpoints } from './graphSelection';
+import PositionPathButton from './PositionPathButton';
+import StrategyPlaybook from './StrategyPlaybook';
 import {useEffect,useState,type ReactNode} from 'react';
 import {useNetra} from '@/context/NetraContext';
 import {useNetraUtils} from '@/hooks/useNetraUtils';
@@ -19,7 +21,7 @@ import type {MarketObject} from './types';
 export default function MarketObjectView({object,onEdit,onOpen,onClose,propertyEditor,initialMethod,nameEditor,actions}: {
   object:MarketObject;onEdit:()=>void;onOpen:(object:MarketObject)=>void;onClose:()=>void;propertyEditor?:ReactNode|((actionsHost:HTMLElement|null)=>ReactNode);initialMethod?:string;nameEditor?:ReactNode;actions?:ReactNode;
 }) {
-  const {graph,saved,ontology,operate,strategies,attachMayaSetup}=useMarketMap();
+  const {graph,saved,ontology,operate,strategies,askMaya}=useMarketMap();
   const [tab,setTab]=useState(initialMethod ? 'events' : 'properties');
   const [eventMethod,setEventMethod]=useState(initialMethod || '');
   const [evaluation,setEvaluation]=useState<Record<string,{result:string}>|null>(null);
@@ -67,10 +69,10 @@ export default function MarketObjectView({object,onEdit,onOpen,onClose,propertyE
     if(typeof value==='object'&&value!==null)return 'op' in value?conditionText(value as Condition,graph,ontology):'text' in value?String(value.text):JSON.stringify(value);
     return String(value??'');
   };
-  const library=object.type==='strategy'?strategies.find(item=>item.id===object.properties.strategyId):undefined;
-  const variant=library?.variants.find(item=>item.id===object.properties.variantId);
+  const library=object.type==='strategy'?strategies.find(item=>item.id===object.properties.strategyId
+    && (!object.properties.strategyVersion || item.version===object.properties.strategyVersion)):undefined;
   const setupStrategy=object.type==='setup'?graph.objects.find(item=>item.id===links.find(link=>link.type==='uses_strategy'&&link.sourceId===object.id)?.targetId):undefined;
-  const linkedSetups=object.type==='strategy'?graph.objects.filter(item=>item.type==='setup'&&links.some(link=>link.type==='uses_strategy'&&link.sourceId===item.id)):[];
+  const linkedSetups=object.type==='strategy'?graph.objects.filter(item=>item.type==='setup'&&links.some(link=>link.type==='uses_strategy'&&link.sourceId===item.id&&link.status!=='Inactive')):[];
   const card=position?.card;
   const setupTrigger=object.type==='setup'?setupReference(graph,object.id,'entry_reference'):undefined;
   const setupRules=object.type==='setup'?describeSetupTrigger(object,setupTrigger,graph,ontology):undefined;
@@ -79,10 +81,9 @@ export default function MarketObjectView({object,onEdit,onOpen,onClose,propertyE
     <div className="pm-inspector-rail-name">{nameEditor || <span className="pm-inspector-name">{object.name}</span>}</div>
     <div className="pm-inspector-rail-controls">
     <nav className="pm-inspector-tabs" aria-label="Object inspector">{tabs.map(id=><button key={id} type="button" aria-pressed={tab===id} onClick={()=>setTab(id)}>{id[0].toUpperCase()+id.slice(1)}</button>)}</nav>
-    {object.type === 'setup' && <button type="button" className="pm-button"
-      disabled={!saved.objects.some(item => item.id === object.id && item.type === 'setup')}
-      title="Attach the saved setup to Maya"
-      onClick={() => { attachMayaSetup(object.id); onClose(); }}>Ask Maya</button>}
+    {object.type === 'trade' && <PositionPathButton objectId={object.id} onTrace={onClose} />}
+    <button type="button" className="pm-button" disabled={!saved.objects.some(item => item.id === object.id)}
+      onClick={() => { askMaya(object); onClose(); }}>{object.type === 'setup' ? 'Ask Maya about path' : 'Ask Maya'}</button>
     {actions || <div className="pm-editor-heading-controls">
       {tab==='properties'&&typeof propertyEditor==='function'&&<div className="pm-setup-header-actions" ref={setEditorActionsHost}/>}
       {!propertyEditor&&<button type="button" className="pm-button" onClick={()=>{setTab('properties');onEdit();}}>Edit</button>}
@@ -99,19 +100,19 @@ export default function MarketObjectView({object,onEdit,onOpen,onClose,propertyE
       <button type="button" className="pm-button" aria-pressed={!relationshipType} onClick={()=>setRelationshipType('')}>All relationships</button>
       {relationshipTypes.map(type=><button key={type} type="button" className="pm-button" aria-pressed={relationshipType===type}
         onClick={()=>setRelationshipType(type)}>{ontology?.relationshipTypes.find(item=>item.id===type)?.label||type}</button>)}
-    </div> : <ObjectInformation object={object} definition={definition}/>}
+    </div> : <>
+      <ObjectInformation object={object} definition={definition}/>
+      {tab==='properties'&&!!linkedSetups.length&&<section className="pm-information-events">
+        <h4>Linked setups</h4>
+        {linkedSetups.map(item=><button key={item.id} type="button" className="pm-view-link" onClick={()=>onOpen(item)}>{item.name}<small>↗</small></button>)}
+      </section>}
+    </>}
   </aside>;
   const content=tab==='properties'&&propertyEditor ? <div className="pm-inspector-property-editor">{typeof propertyEditor==='function'?propertyEditor(editorActionsHost):propertyEditor}</div>
     : <div className="pm-inspector-columns">{sidebar}<div className="pm-object-view-scroll">{tab==='properties'&&<>
-      {object.type==='strategy'&&<section className="pm-playbook-read">
-        <div className="pm-strategy-meta"><span>{String(object.properties.strategyVersion||'')}</span><span>{variant?.name||String(object.properties.variantId||'No variant selected')}</span></div>
-        {library?.summary&&<p className="pm-playbook-premise">{library.summary}</p>}
-        {!!library?.operator_checks?.length&&<><h4>Required evidence</h4><ul className="pm-strategy-checks">{library.operator_checks.map((check,index)=><li key={index}>{check}</li>)}</ul></>}
-        <StrategyVariantDetails variant={variant} />
-        {!!library?.warnings?.length&&<details className="pm-playbook-section"><summary>Playbook notes</summary>{library.warnings.map((warning,index)=><p key={index}>{warning}</p>)}</details>}
-        {!!linkedSetups.length&&<div className="pm-playbook-section"><h4>Linked opportunities</h4>{linkedSetups.map(item=><button key={item.id} type="button" className="pm-view-link" onClick={()=>onOpen(item)}>{item.name}<small>{item.status} ↗</small></button>)}</div>}
-        {!library&&<p className="pm-view-muted">Library details are unavailable. The saved strategy reference is preserved.</p>}
-      </section>}
+      {object.type==='strategy'&&<StrategyPlaybook strategy={library} name={library?.name || object.name}
+        id={String(object.properties.strategyId || '')} version={String(object.properties.strategyVersion || library?.version || '')}
+        variantId={String(object.properties.variantId || '')} showName={!!library && library.name !== object.name}/>}
       {setupStrategy&&<button type="button" className="pm-view-link" onClick={()=>onOpen(setupStrategy)}><span>Playbook · {setupStrategy.name}</span><small>↗</small></button>}
       {decision&&<section className="pm-setup-decision" aria-label="Next decision">
         <strong>{decision.message}</strong>{decision.review&&<p className="pm-view-warning">{decision.review}</p>}
@@ -139,7 +140,7 @@ export default function MarketObjectView({object,onEdit,onOpen,onClose,propertyE
       {tab==='relationships'&&<section className="pm-view-section">{visibleLinks.length?visibleLinks.map(link=>{
         const all=[...graph.objects,...(graph.externalObjects||[]),{id:'MARKET',name:graph.market.asset}];
         const other=graph.objects.find(item=>item.id===(link.sourceId===object.id?link.targetId:link.sourceId));
-        const [from,to]=link.type==='uses_strategy'?[link.targetId,link.sourceId]:[link.sourceId,link.targetId];
+        const [from,to]=canvasEndpoints(link);
         const source=all.find(item=>item.id===from),target=all.find(item=>item.id===to);
         return <button type="button" key={link.id} className="pm-view-link" onClick={()=>other&&onOpen(other)}><span>{source?.name} → <b>{link.name||(link.type==='uses_strategy'?'Applies strategy':ontology?.relationshipTypes.find(type=>type.id===link.type)?.label)||link.type}</b> → {target?.name}{link.priority?` · ${link.priority}`:''}{link.alignment?` · ${link.alignment}`:''}{link.structuralRole?` · ${link.structuralRole}`:''}{link.fulfillmentCriterion?` · ${link.fulfillmentCriterion}`:''}{link.fulfillmentPrice!=null?` @ ${link.fulfillmentPrice}`:''}</span><small>{link.status} ↗</small></button>;
       }):<p className="pm-view-muted">No relationships recorded.</p>}{object.type==='pattern'&&object.properties.classification==='SMT Divergence'&&<CrossMarketReference objectId={object.id}/>}</section>}

@@ -3,10 +3,12 @@ import { useNetra } from '@/context/NetraContext';
 import { useNetraUtils } from '@/hooks/useNetraUtils';
 import { API_BASE } from '@/utils/constants';
 import { emptyMap, MARKET_MEMORY_EVENT, type MarketGraph, type MarketObject, type Ontology, type LibraryStrategy } from './types';
+import { MAX_MAYA_CARDS, type CanvasTrace } from './graphSelection';
 import './market-workspace.css';
 
-type Result = { graph: MarketGraph; objectId?: string; path?: {objects: MarketObject[]} | null; evaluation?: Record<string,{result:string}> };
-type MarketContextValue = { graph: MarketGraph; saved: MarketGraph; ontology: Ontology | null; dirty: boolean; busy: boolean; saving: boolean; strategies: LibraryStrategy[]; selectedId: string | null; mayaSetupId: string | null; attachMayaSetup: (id: string | null) => void; select: (id: string | null) => void; operate: (operation: Record<string, unknown>) => Promise<Result | null>; save: () => Promise<void>; reset: () => void; edit: (object: MarketObject) => void; undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean };
+type Result = { graph: MarketGraph; objectId?: string; path?: {objects: MarketObject[]; relationships: MarketGraph['relationships']} | null; evaluation?: Record<string,{result:string}> };
+type MayaFocus = { kind: 'cards'; ids: string[] } | { kind: 'setup'; id: string } | null;
+type MarketContextValue = { graph: MarketGraph; saved: MarketGraph; ontology: Ontology | null; dirty: boolean; busy: boolean; saving: boolean; strategies: LibraryStrategy[]; selectedId: string | null; mayaFocus: MayaFocus; setMayaFocus: (focus: MayaFocus) => void; askMaya: (object: MarketObject) => void; positionTrace: CanvasTrace | null; setPositionTrace: (trace: CanvasTrace | null) => void; select: (id: string | null) => void; operate: (operation: Record<string, unknown>) => Promise<Result | null>; save: () => Promise<void>; reset: () => void; edit: (object: MarketObject) => void; undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean };
 const Context = createContext<MarketContextValue | null>(null);
 export function useMarketMap() { const value = useContext(Context); if (!value) throw new Error('Market Map provider is missing'); return value; }
 
@@ -32,10 +34,22 @@ export default function MarketMapProvider({children, onOpenMaya}: {children: Rea
   const fromServer = selections.executionObservations?.marketMap as MarketGraph | undefined;
   const initial = fromServer || emptyMap(session?.assetName || '', tradeName);
   const [saved, setSaved] = useState<MarketGraph>(initial);
-  const [mayaSetupId, setMayaSetupId] = useState<string | null>(null);
-  const attachMayaSetup = (id: string | null) => {
-    setMayaSetupId(id);
-    if (id) onOpenMaya();
+  const [mayaFocus, setMayaFocus] = useState<MayaFocus>(null);
+  const [positionTrace, setPositionTrace] = useState<CanvasTrace | null>(null);
+  const askMaya = (object: MarketObject) => {
+    if (!saved.objects.some(item => item.id === object.id)) return;
+    if (object.type === 'setup') {
+      setMayaFocus({kind: 'setup', id: object.id});
+      onOpenMaya();
+      return;
+    }
+    const ids = mayaFocus?.kind === 'cards' ? mayaFocus.ids : [];
+    if (!ids.includes(object.id) && ids.length >= MAX_MAYA_CARDS) {
+      showToast(`Maya can attach up to ${MAX_MAYA_CARDS} cards at a time.`, 'error');
+      return;
+    }
+    if (!ids.includes(object.id)) setMayaFocus({kind: 'cards', ids: [...ids, object.id]});
+    onOpenMaya();
   };
   const [graph, setGraph] = useState<MarketGraph>(initial);
   const [dirty, setDirty] = useState(false);
@@ -58,6 +72,7 @@ export default function MarketMapProvider({children, onOpenMaya}: {children: Rea
     clearHistory();
     const base = fromServer || emptyMap(session?.assetName || '', tradeName);
     setSaved(base); setGraph(base); setDirty(false); select(null);
+    setMayaFocus(null); setPositionTrace(null);
     try {
       const draft = JSON.parse(localStorage.getItem(draftKey) || 'null');
       if (['pinaka.market-map.v1','pinaka.market-map.v2'].includes(draft?.schemaVersion) && draft.revision === base.revision) {
@@ -65,6 +80,16 @@ export default function MarketMapProvider({children, onOpenMaya}: {children: Rea
       }
     } catch { /* A corrupt local draft cannot replace the saved map. */ }
   }, [draftKey]);
+  useEffect(() => {
+    setMayaFocus(focus => {
+      if (!focus) return focus;
+      const ids = new Set(graph.objects.map(object => object.id));
+      if (focus.kind === 'setup') return ids.has(focus.id) ? focus : null;
+      const remaining = focus.ids.filter(id => ids.has(id));
+      if (remaining.length === focus.ids.length) return focus;
+      return remaining.length ? { kind: 'cards', ids: remaining } : null;
+    });
+  }, [graph.objects]);
   useEffect(() => {
     if (fromServer && (fromServer.revision !== saved.revision || !saved.objects.length&&fromServer.objects.length>0) && !dirty && !lock.current) {
       setSaved(fromServer); setGraph(fromServer);clearHistory();
@@ -84,7 +109,7 @@ export default function MarketMapProvider({children, onOpenMaya}: {children: Rea
     };
     void Promise.all([normalize(draft),normalize(base)]).then(([next,original])=>{
       if(controller.signal.aborted||scopeRef.current!==requestScope||graphRef.current!==draft)return;
-      graphRef.current=next;setGraph(next);setSaved(original);clearHistory();
+      graphRef.current=next;setGraph(next);setPositionTrace(null);setSaved(original);clearHistory();
     }).catch(error=>{if(!controller.signal.aborted)showToast(error.message,'error');})
       .finally(()=>{if(!controller.signal.aborted){lock.current=false;setBusy(false);}});
     return()=>{controller.abort();lock.current=false;setBusy(false);};
@@ -116,7 +141,7 @@ export default function MarketMapProvider({children, onOpenMaya}: {children: Rea
       history.current.future=[];
       setHistoryState({canUndo:true,canRedo:false});
       graphRef.current = body.graph;
-      setGraph(body.graph); setDirty(true);
+      setGraph(body.graph); setDirty(true); setPositionTrace(null);
       return body as Result;
     } catch (error) { showToast(error instanceof Error ? error.message : 'Map update failed', 'error'); return null; }
     finally { lock.current = false; setBusy(false); }
@@ -143,7 +168,7 @@ export default function MarketMapProvider({children, onOpenMaya}: {children: Rea
     finally {lock.current = false; setSaving(false);}
   };
   const restoreDraft=(next:MarketGraph)=>{
-    graphRef.current=next;setGraph(next);
+    graphRef.current=next;setGraph(next);setPositionTrace(null);
     const changed=JSON.stringify(next)!==JSON.stringify(saved);
     setDirty(changed);
     if(!changed)localStorage.removeItem(draftKey);
@@ -160,7 +185,7 @@ export default function MarketMapProvider({children, onOpenMaya}: {children: Rea
     const next=history.current.future.pop()!;
     history.current.past.push(graphRef.current);restoreDraft(next);
   };
-  const reset = () => { if (!lock.current) {graphRef.current=saved;setGraph(saved); setDirty(false); select(null);clearHistory(); localStorage.removeItem(draftKey);} };
+  const reset = () => { if (!lock.current) {graphRef.current=saved;setGraph(saved); setDirty(false); select(null);setPositionTrace(null);clearHistory(); localStorage.removeItem(draftKey);} };
   const edit = useCallback((object: MarketObject) => {select(object.id); window.dispatchEvent(new CustomEvent('netra:edit-market-object', {detail:{id:object.id}}));}, []);
-  return <Context.Provider value={{graph,saved,ontology,dirty,busy,saving,strategies,selectedId,mayaSetupId,attachMayaSetup,select,operate,save,reset,edit,undo,redo,...historyState}}>{children}</Context.Provider>;
+  return <Context.Provider value={{graph,saved,ontology,dirty,busy,saving,strategies,selectedId,mayaFocus,setMayaFocus,askMaya,positionTrace,setPositionTrace,select,operate,save,reset,edit,undo,redo,...historyState}}>{children}</Context.Provider>;
 }

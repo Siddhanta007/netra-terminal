@@ -11,7 +11,6 @@ import { API_BASE } from '@/utils/constants';
 import NetraAILabs from '@/components/Templates/NetraAILabs';
 import AnalystHypothesisInput from '@/components/Templates/AnalystHypothesisInput';
 import { ActionSpinner } from '@/components/UI/LoadingSpinners';
-import SectionActionButton from '@/components/UI/SectionActionButton';
 import { waitForNextPaint } from '@/utils/waitForNextPaint';
 import ClosedTradeRecords from './ClosedTradeRecords';
 import PositionTradeRecords from './PositionTradeRecords';
@@ -813,16 +812,32 @@ export default function UnifiedTradeCard({
   const hasCompleteExitData = Boolean(card.exitPrice && (!isContractInstrument || card.underlyingExit));
   const canCloseTrade = Boolean(calculationEnabled && stats.entryQty > 0 && (hasNoOpenQuantity || hasCompleteExitData));
 
-  const closing = useRef(false);
-  const closeTrade = async () => {
-    if (closing.current || saving || tradeEditLocked || !canCloseTrade) return;
-    closing.current = true;
-    setSaveAction('close'); setSaving(true);
+  const persistingPosition = useRef(false);
+  const savePosition = async (action: 'save' | 'close') => {
+    if (persistingPosition.current || saving || tradeEditLocked || (action === 'close' && !canCloseTrade)) return;
+    persistingPosition.current = true;
+    setSaveAction(action);
+    setSaving(true);
     try {
-      const stored = await onSaveDraft({ closed: true, exitDate: card.exitDate || localDateStr(),
-        exitTime: card.exitTime || autoTimeSeconds(), tradeStatus: 'Closed', exitType: card.exitType || 'Complete Exit' });
-      if (stored) { setClosedEditMode(false); setCompleteExitOpen(false); }
-    } finally { closing.current = false; setSaving(false); }
+      if (action === 'save') {
+        await onSaveDraft();
+      } else {
+        const stored = await onSaveDraft({
+          closed: true,
+          exitDate: card.exitDate || localDateStr(),
+          exitTime: card.exitTime || autoTimeSeconds(),
+          tradeStatus: 'Closed',
+          exitType: card.exitType || 'Complete Exit',
+        });
+        if (stored) {
+          setClosedEditMode(false);
+          setCompleteExitOpen(false);
+        }
+      }
+    } finally {
+      persistingPosition.current = false;
+      setSaving(false);
+    }
   };
 
 	  const handleAddPos = () => {
@@ -1077,7 +1092,7 @@ export default function UnifiedTradeCard({
 
   // ── Unified Vertical Layout ──
   return (
-    <><div className="unified-trade-card" style={{
+    <><div className="unified-trade-card" role="region" aria-label="Position card" style={{
       position: 'relative',
       border: `1px solid rgba(244,246,248,0.16)`,
       background: `linear-gradient(180deg, ${MATTE.paper2} 0%, ${MATTE.paper} 42%, ${MATTE.shell} 100%)`,
@@ -1101,7 +1116,7 @@ export default function UnifiedTradeCard({
           backdropFilter: 'blur(6px)',
           border: '1px solid rgba(244,246,248,0.16)',
         }}>
-          <ActionSpinner label="Deleting trade" />
+          <ActionSpinner label="Deleting position" />
         </div>
       )}
 
@@ -1116,7 +1131,7 @@ export default function UnifiedTradeCard({
         borderBottom: `1px solid rgba(244,246,248,0.10)`,
         background: 'rgba(244,246,248,0.035)'
       }}>
-        <span style={{ fontFamily: MONO, fontSize: '12px', fontWeight: 900, color: tacticalAccent, letterSpacing: '0.2em' }}>T{tradeIndex + 1}</span>
+        <span style={{ fontFamily: MONO, fontSize: '12px', fontWeight: 900, color: tacticalAccent, letterSpacing: '0.2em' }}>Position {tradeIndex + 1}</span>
         <div style={{ width: '1px', height: '14px', background: MATTE.lineStrong }} />
         <span style={{ fontFamily: MONO, fontSize: '10px', fontWeight: 700, color: MATTE.muted, letterSpacing: '0.06em' }}>{card.dbId || 'DRAFT'}</span>
         
@@ -1127,7 +1142,7 @@ export default function UnifiedTradeCard({
             disabled={deletingCard}
             data-loading-owner="local"
             style={{ background: 'none', border: 'none', cursor: deletingCard ? 'wait' : 'pointer', color: MATTE.danger, fontSize: '18px', padding: '0 4px', marginLeft: 'auto', outline: 'none', opacity: deletingCard ? 0.5 : 1 }}
-            title={deletingCard ? 'Deleting trade...' : 'Delete this Trade Card'}
+            title={deletingCard ? 'Deleting position…' : 'Delete this Position Card'}
           >
             {deletingCard ? '…' : '✕'}
           </button>
@@ -1857,14 +1872,7 @@ export default function UnifiedTradeCard({
 	                <LedgerSelect label="Exit Type" value={card.exitType || 'Complete Exit'} onValue={value => onChange({ exitType: value })} options={['Complete Exit', ...exitTypes.filter(t => t !== 'Complete Exit')]} disabled={tradeEditLocked || (card.closed && !completeExitOpen)} />
 	                <LedgerDateTimeBox label="Date & Time" date={card.exitDate || ''} time={card.exitTime || ''} onValue={(date, time) => onChange({ exitDate: date, exitTime: time })} disabled={tradeEditLocked || (card.closed && !completeExitOpen)} />
 	                <LedgerButton label="Now" onClick={() => onChange({ exitDate: localDateStr(), exitTime: autoTimeSeconds() })} disabled={tradeEditLocked || (card.closed && !completeExitOpen)} />
-	                <LedgerButton label={card.closed && !completeExitOpen ? 'Edit' : 'Exit'} onClick={() => {
-	                  if (card.closed && !completeExitOpen) {
-	                    setCompleteExitOpen(true);
-	                    return;
-	                  }
-                  void closeTrade();
-	                  setCompleteExitOpen(false);
-	                }} disabled={tradeEditLocked || (!card.exitPrice && (!card.closed || completeExitOpen))} tone="danger" />
+	                {card.closed && !completeExitOpen && <LedgerButton label="Edit" onClick={() => setCompleteExitOpen(true)} disabled={tradeEditLocked} tone="danger" />}
 	                <LedgerButton label="Delete" onClick={() => {
 	                  if (tradeEditLocked) return;
 	                  setCompleteExitOpen(false);
@@ -1884,14 +1892,7 @@ export default function UnifiedTradeCard({
 	                  <LedgerDisplay label="Derivative Name" value={fullAsset || 'CONTRACT'} />
 	                  <LedgerNumber label="Price" value={card.exitPrice || ''} onValue={value => onChange({ exitPrice: value })} disabled={tradeEditLocked || (card.closed && !completeExitOpen)} />
 	                  <LedgerDisplay label="Qty" value={stats.remainingQty ? `${stats.remainingQty}` : '—'} />
-	                  <LedgerButton label={card.closed && !completeExitOpen ? 'Edit' : 'Exit'} onClick={() => {
-	                    if (card.closed && !completeExitOpen) {
-	                      setCompleteExitOpen(true);
-	                      return;
-	                    }
-	                    void closeTrade();
-	                    setCompleteExitOpen(false);
-	                  }} disabled={tradeEditLocked || (!card.exitPrice && (!card.closed || completeExitOpen))} tone="danger" />
+	                  {card.closed && !completeExitOpen && <LedgerButton label="Edit" onClick={() => setCompleteExitOpen(true)} disabled={tradeEditLocked} tone="danger" />}
 	                  <LedgerButton label="Delete" onClick={() => {
 	                    if (tradeEditLocked) return;
 	                    setCompleteExitOpen(false);
@@ -1995,35 +1996,22 @@ export default function UnifiedTradeCard({
             />
           </div>
 
-          {/* Active position actions: save or close; Historian commit is in Closed Trades */}
+          {/* Active position actions: save or close; Historian commit is in Position History */}
 	          <div className="trade-card-actions" style={{ order: 60, display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '12px 0 0', background: 'transparent' }}>
             {closedReadOnly ? (
               <span style={{ color: MATTE.ink, fontSize: '11px' }}>Position closed · Exit records saved below</span>
             ) : (
               <>
-                <SectionActionButton
-                  action="save"
-                  className="trade-draft-save"
-                  label={card.draftSavedAt ? 'Update saved position' : 'Save position draft'}
-                  onConfirm={() => onSaveDraft()}
-                  advanceOnConfirm={false}
-                  disabled={tradeEditLocked || saving}
-                />
-                <button
-                  className="trade-footer-button trade-footer-button-danger"
-                  onClick={() => void closeTrade()}
-                  disabled={!canCloseTrade || tradeEditLocked || saving}
-                  style={{
-                    width: '128px', height: '32px', fontFamily: MONO, fontSize: '10px', fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase',
-                    cursor: canCloseTrade && !tradeEditLocked && !saving ? 'pointer' : 'not-allowed', border: canCloseTrade ? `1px solid ${MATTE.danger}` : `1px solid ${MATTE.line}`,
-                    background: canCloseTrade ? 'rgba(195,154,150,0.10)' : 'transparent', color: canCloseTrade ? MATTE.danger : MATTE.ink, opacity: canCloseTrade ? 1 : 0.55, borderRadius: '0px', transition: 'all 150ms', outline: 'none'
-                  }}
-                >
-                  {saving && saveAction === 'close'
-                    ? <ActionSpinner compact label="Closing" />
-                    : 'Close Position'}
+                <button type="button" className="trade-footer-button trade-position-save"
+                  onClick={() => void savePosition('save')}
+                  disabled={tradeEditLocked || saving} aria-busy={saving && saveAction === 'save'}>
+                  {saving && saveAction === 'save' ? <ActionSpinner compact label="Saving position" /> : 'Save Position'}
                 </button>
-
+                <button type="button" className="trade-footer-button trade-position-close"
+                  onClick={() => void savePosition('close')}
+                  disabled={!canCloseTrade || tradeEditLocked || saving} aria-busy={saving && saveAction === 'close'}>
+                  {saving && saveAction === 'close' ? <ActionSpinner compact label="Closing position" /> : 'Close Position'}
+                </button>
               </>
             )}
           </div>

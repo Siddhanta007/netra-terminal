@@ -1414,47 +1414,40 @@ body:has(.terminal-workspace) .platform-tools>summary:hover { color:#f1f2f4; }
 .pinaka-maya-welcome button:hover { border-color: #a0a0a0; background: #1b1b1b; }
 .pinaka-maya-welcome button:focus-visible { outline: 2px solid #a0a0a0; outline-offset: 3px; }
 
-.pinaka-maya-setup-picker {
-  position: relative;
+.pinaka-maya-selection {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 8px;
-}
-.pinaka-maya-setup-picker button,
-.pinaka-maya-setup-menu input {
-  min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid #454545;
-  border-radius: 4px;
-  background: #191919;
+  gap: 4px 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid #303030;
   color: #ddd;
-  font: inherit;
   font-size: 11px;
 }
-.pinaka-maya-setup-picker button {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.pinaka-maya-selection > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pinaka-maya-selection > small { color: #b8b8b8; font-size: inherit; }
+.pinaka-maya-selection > button {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  padding: 2px 6px;
+  border: 1px solid #454545;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
   cursor: pointer;
 }
-.pinaka-maya-setup-picker button:hover:enabled,
-.pinaka-maya-setup-picker button[aria-pressed="true"] { background: #272727; }
-.pinaka-maya-setup-picker :focus-visible { outline: 1px solid #a0a0a0; outline-offset: 2px; }
-.pinaka-maya-setup-menu {
-  position: absolute;
-  z-index: 45;
-  bottom: calc(100% + 8px);
-  inset-inline-start: 0;
-  display: grid;
-  gap: 6px;
-  width: min(340px, 100%);
-  padding: 8px;
-  border: 1px solid #454545;
-  border-radius: 5px;
-  background: #141414;
+.pinaka-maya-selection > button:is(:hover, :focus-visible) { background: #272727; }
+
+.trade-card-actions :is(.trade-position-save, .trade-position-close) {
+  min-height: 32px;
+  padding: 5px 11px;
+  border: 1px solid #64736c;
+  border-radius: 3px;
+  background: transparent;
+  color: #c0ccc5;
+  font-size: 11px;
+  white-space: nowrap;
 }
-.pinaka-maya-setup-results { display: grid; gap: 4px; max-height: min(280px, 35vh); overflow: auto; }
-.pinaka-maya-setup-results button { display: grid; gap: 3px; text-align: start; }
-.pinaka-maya-setup-results :is(strong, small) { overflow: hidden; text-overflow: ellipsis; }
-.pinaka-maya-setup-results :is(small, p) { color: #aaa; font-size: 10px; }
+.trade-card-actions .trade-position-close { border-color: #947373; color: #d4ada9; }
+.trade-card-actions :is(.trade-position-save, .trade-position-close):enabled { cursor: pointer; }
+.trade-card-actions :is(.trade-position-save, .trade-position-close):disabled { opacity: .5; }

@@ -5,12 +5,12 @@ import { ActionSpinner } from '@/components/UI/LoadingSpinners';
 import './position-trade-records.css';
 
 type ExitRecord = {
-  id:string; quantity:string; average_entry_price:string; exit_price:string; net_pnl:string; closed_at:string;
+  id:string; quantity:string; average_entry_price:string; exit_price:string; charges?:string; net_pnl:string; closed_at:string;
   instrument:{currency:string};
 };
 const money=(value:string,currency:string)=>new Intl.NumberFormat('en-IN',{style:'currency',currency,maximumFractionDigits:2}).format(Number(value));
 
-/** Each card is an authoritative realised exit, not another editable position. */
+/** Ledger rows for saved partial and final exits from this position. */
 export default function PositionTradeRecords({positionId,revision}: {positionId:string;revision?:number}) {
   const {getAuthHeaders}=useNetraUtils();
   const [rows,setRows]=useState<ExitRecord[]>([]);
@@ -26,15 +26,28 @@ export default function PositionTradeRecords({positionId,revision}: {positionId:
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return()=>controller.abort();
   },[positionId,revision,getAuthHeaders]);
-  if(!loading&&!error&&!rows.length)return null;
-  return <section className="position-exit-records" aria-label="Realised trades from this position">
-    <header><strong>Realised trades</strong><span>{rows.length?`${rows.length} saved exit${rows.length===1?'':'s'}`:''}</span></header>
-    {loading&&<ActionSpinner compact label="Loading exits"/>}
-    {error&&<p role="alert">{error}</p>}
-    <div className="position-exit-grid">{rows.map((row,index)=><article key={row.id}>
-      <header><strong>Trade {index+1}</strong><time dateTime={row.closed_at}>{new Date(row.closed_at).toLocaleString(undefined,{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</time></header>
-      <dl><div><dt>Quantity</dt><dd>{row.quantity}</dd></div><div><dt>Entry</dt><dd>{row.average_entry_price}</dd></div><div><dt>Exit</dt><dd>{row.exit_price}</dd></div></dl>
-      <footer><span>Net P/L</span><strong className={Number(row.net_pnl)<0?'is-loss':'is-gain'}>{money(row.net_pnl,row.instrument.currency||'INR')}</strong></footer>
-    </article>)}</div>
+  return <section className="position-exit-records" aria-label="Closed trades">
+    <header><strong>Closed Trades</strong>{rows.length > 0 && <span>{rows.length} saved {rows.length === 1 ? 'exit' : 'exits'}</span>}</header>
+    {loading ? <ActionSpinner compact label="Loading closed trades" /> : error ? <p role="alert">{error}</p> : !rows.length ? (
+      <p>No saved exits yet.</p>
+    ) : <div className="position-exit-table">
+      <table aria-label="Realised exits from this position">
+        <thead><tr>
+          <th scope="col">Trade</th><th scope="col">Closed</th><th scope="col">Quantity</th>
+          <th scope="col">Avg. Entry</th><th scope="col">Exit Price</th><th scope="col">Charges</th><th scope="col">Net P&amp;L</th>
+        </tr></thead>
+        <tbody>{rows.map((row, index) => <tr key={row.id}>
+          <th scope="row">Trade {index + 1}</th>
+          <td><time dateTime={row.closed_at}>{new Date(row.closed_at).toLocaleString(undefined, {
+            day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+          })}</time></td>
+          <td>{row.quantity}</td><td>{row.average_entry_price}</td><td>{row.exit_price}</td>
+          <td>{row.charges == null ? '—' : money(row.charges, row.instrument.currency || 'INR')}</td>
+          <td className={Number(row.net_pnl) < 0 ? 'is-loss' : Number(row.net_pnl) > 0 ? 'is-gain' : undefined}>
+            {money(row.net_pnl, row.instrument.currency || 'INR')}
+          </td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
   </section>;
 }

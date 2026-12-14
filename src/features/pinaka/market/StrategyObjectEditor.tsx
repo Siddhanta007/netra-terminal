@@ -1,4 +1,4 @@
-import StrategyVariantDetails from './StrategyVariantDetails';
+import StrategyPlaybook from './StrategyPlaybook';
 import { useId, useState, type KeyboardEvent } from 'react';
 import { useMarketMap } from './MarketMapContext';
 import type { MarketObject } from './types';
@@ -12,15 +12,23 @@ export default function StrategyObjectEditor({object,inline=false,onClose,onAppl
   const detailId = useId();
   const {graph,ontology,strategies,operate,busy,saving,select}=useMarketMap();
   const [strategyId,setStrategyId]=useState(String(object?.properties.strategyId||''));
+  const [search,setSearch]=useState('');
   const [variantId,setVariantId]=useState(String(object?.properties.variantId||''));
   const [notes,setNotes]=useState(object?.notes||'');
   const [projected,setProjected]=useState(!!object?.hypothetical);
   const [timeframe,setTimeframe]=useState(object?.timeframe||localStorage.getItem('pinaka:workbench-timeframe')||'HOURLY');
   const card=strategies.find(strategy=>strategy.id===strategyId);
   const linked=!!object&&graph.relationships.some(relation=>relation.type==='uses_strategy'&&relation.targetId===object.id);
-  const variant=card?.variants.find(item=>item.id===variantId);
-  const version = object?.properties.strategyId === card?.id ? String(object?.properties.strategyVersion || card?.version || '') : card?.version;
-  const choose=(id:string)=>{if(linked)return;setStrategyId(id);setVariantId('');setNotes('');};
+  const version = card && object?.properties.strategyId !== card.id
+    ? card.version
+    : String(object?.properties.strategyVersion || card?.version || '');
+  const playbook = card?.version === version ? card : undefined;
+  const searchWords = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const visibleStrategies = strategies.filter(strategy => {
+    const text = [strategy.id, strategy.name, strategy.category].join(' ').toLowerCase();
+    return searchWords.every(word => text.includes(word));
+  });
+  const choose=(id:string)=>{if(linked||id===strategyId)return;setStrategyId(id);setVariantId('');setNotes('');};
   const reset=()=>{setProjected(!!object?.hypothetical);setStrategyId(String(object?.properties.strategyId||''));setVariantId(String(object?.properties.variantId||''));setNotes(object?.notes||'');setTimeframe(object?.timeframe||localStorage.getItem('pinaka:workbench-timeframe')||'HOURLY');};
   const changeTimeframe=(value:string)=>{setTimeframe(value);localStorage.setItem('pinaka:workbench-timeframe',value);};
   const submit=async()=>{
@@ -35,15 +43,20 @@ export default function StrategyObjectEditor({object,inline=false,onClose,onAppl
     const frames=ontology?.timeframes||[];if(!frames.length)return;
     event.preventDefault();changeTimeframe(frames[(frames.indexOf(timeframe)+(event.key==='ArrowRight'?1:-1)+frames.length)%frames.length]);
   };
-  const navigation=<>{strategies.map((strategy,index)=><button type="button" className="pm-button" key={strategy.id} disabled={linked&&strategy.id!==strategyId} aria-pressed={strategyId===strategy.id} aria-controls={detailId} onClick={()=>choose(strategy.id)} onKeyDown={event=>{
+  const navigation=<>{visibleStrategies.map((strategy,index)=><button type="button" key={strategy.id} disabled={linked&&strategy.id!==strategyId} aria-pressed={strategyId===strategy.id} aria-controls={detailId} onClick={()=>choose(strategy.id)} onKeyDown={event=>{
     if(linked||!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
-    event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?strategies.length-1:(index+(event.key==='ArrowDown'?1:-1)+strategies.length)%strategies.length;
-    choose(strategies[next].id);(event.currentTarget.parentElement?.children[next] as HTMLButtonElement)?.focus();
-  }}><span>{strategy.name}</span><i aria-hidden="true">›</i></button>)}</>;
+    event.preventDefault();const count=visibleStrategies.length;
+    const next=event.key==='Home'?0:event.key==='End'?count-1:(index+(event.key==='ArrowDown'?1:-1)+count)%count;
+    choose(visibleStrategies[next].id);(event.currentTarget.parentElement?.children[next] as HTMLButtonElement)?.focus();
+  }}><span>{strategy.id}</span><strong>{strategy.name}</strong></button>)}</>;
   const timeframePicker=<div className="pm-timeframes pm-information-timeframes" aria-label="Strategy timeframe">{ontology?.timeframes.map(frame=><button key={frame} type="button" aria-pressed={timeframe===frame} onClick={()=>changeTimeframe(frame)}>{({WEEKLY:'1W',DAILY:'1D',HOURLY:'1H'} as Record<string,string>)[frame]||frame}</button>)}</div>;
   const sidebar=<>
     {timeframePicker}
-    <nav className="pm-inspector-list pm-strategy-library" aria-label="Strategies">{navigation}</nav>
+    {!linked && <input className="pm-strategy-search" type="search" placeholder="Find a strategy…" aria-label="Find a strategy" value={search} onChange={event=>setSearch(event.target.value)}/>}
+    <nav className="pm-strategy-library" aria-label="Strategies">
+      {navigation}
+      {!visibleStrategies.length && <p>{strategies.length ? 'No matching strategies.' : 'No strategies available.'}</p>}
+    </nav>
     <ProjectedMoveSwitch checked={projected} onChange={setProjected}/>
   </>;
   const actions=<div className="pm-object-header-actions">
@@ -58,18 +71,13 @@ export default function StrategyObjectEditor({object,inline=false,onClose,onAppl
     </header>}
     <ObjectWorkbenchLayout sidebar={sidebar} heading={null} label="Strategy playbook" footer={inline ? actions : undefined}>
     <div id={detailId}>
-    {card?<div className="pm-strategy-detail">
-      <h3 className="pm-strategy-title">{card.name}</h3>
-      <div className="pm-strategy-meta"><span>{card.id} · v{version}</span><span>{card.timeframes?.join(' · ')}</span></div>
-      {card.summary&&<p className="pm-playbook-premise">{card.summary}</p>}
-      {!!card.operator_checks?.length&&<section className="pm-playbook-section"><h4>Required evidence</h4><ul className="pm-strategy-checks">{card.operator_checks.map(check=><li key={check}>{check}</li>)}</ul></section>}
-      {!!card.variants.length&&<fieldset className="pm-property"><legend>Execution variant</legend><div className="pm-variant-rail" role="group" aria-label="Strategy variant">{card.variants.map(item=><button type="button" key={item.id} disabled={linked} aria-pressed={variantId===item.id} onClick={()=>setVariantId(variantId===item.id?'':item.id)}>{item.name}</button>)}</div>
-        {variant ? <StrategyVariantDetails variant={variant} /> : <p className="pm-variant-description">Select a variant to see how it activates and resolves.</p>}
-      </fieldset>}
-      {linked&&<p className="pm-setup-hint">Linked setups retain this playbook and variant.</p>}
-      {!!card.warnings?.length&&<div className="pm-strategy-warnings">{card.warnings.map(warning=><p key={warning}>{warning}</p>)}</div>}
-      <label className="pm-note pm-object-flow-note">Strategy notes<textarea rows={2} value={notes} placeholder="Notes for this playbook…" onChange={event=>setNotes(event.target.value)}/></label>
-    </div>:<p className="pm-editor-empty">{strategies.length?'Choose a strategy from the list.':'No strategies available.'}</p>}
+    {strategyId ? <>
+      <StrategyPlaybook strategy={playbook} name={card?.name || object?.name || strategyId} id={strategyId}
+        version={version} variantId={variantId} locked={linked} showName={!inline || (!!card && card.name !== object?.name)}
+        onVariantChange={setVariantId}/>
+      <label className="pm-note pm-object-flow-note pm-playbook-block">Strategy notes<textarea rows={2} value={notes}
+        disabled={!card} onChange={event=>setNotes(event.target.value)}/></label>
+    </> : <p className="pm-editor-empty">{strategies.length?'Choose a strategy from the library.':'No strategies available.'}</p>}
     </div>
   </ObjectWorkbenchLayout></div>;
 }

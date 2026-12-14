@@ -1,3 +1,4 @@
+import PositionPathButton from './PositionPathButton';
 import { useEffect, useRef, useState } from 'react';
 import { useNetra } from '@/context/NetraContext';
 import UnifiedTradeCard from '@/features/trades/UnifiedTradeCard';
@@ -111,10 +112,11 @@ export default function TradeObjectEditor({open,objectId,fromSetupId,onOpenSourc
   };
   if(!open)return null;
   return <div className="pm-trade-object-editor">
-    <header className="pm-editor-heading pm-position-heading"><div><strong>{card?tradeCardLabel(card):'Position'}</strong><small>{setup?`Position · ${setup.name}`:'Position'}</small></div>
+    <header className="pm-editor-heading pm-position-heading"><div><strong>Position Card</strong><small>{[card ? `${card.date} · Position ${card.sequence}` : '', setup?.name].filter(Boolean).join(' · ')}</small></div>
       <div className="pm-editor-heading-controls"><span className="pm-position-status">{card?.closed?'Closed':card?.entryLocked?'Open position':'Draft position'}</span><button type="button" className="pm-button pm-blue" disabled={!card||applying||busy||saving} onClick={()=>void addToCanvas()}>{applying?'Applying…':node?'Update canvas':'Add to canvas'}</button><button type="button" className="pm-icon" aria-label="Close position editor" onClick={onClose}>×</button></div>
     </header>
     <div className="pm-trade-object-detail">
+      {node && <PositionPathButton objectId={node.id} onTrace={onClose} />}
       {card?<>
         {rules&&<section className="pm-view-section pm-trade-setup-context" aria-label="Setup plan">
           {Boolean(setup?.properties.direction)&&<p>Setup side · {String(setup?.properties.direction)}</p>}
